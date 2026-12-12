@@ -1,0 +1,511 @@
+import { api } from "../api.js";
+import {
+    confirmDialog,
+    emptyState,
+    escapeHtml,
+    errorView,
+    formatRelative,
+    loadingView,
+    renderMessage,
+    setBusy,
+    toast,
+} from "../ui.js";
+
+const SUGGESTIONS = [
+    "What does it mean to be born again?",
+    "How can I start reading the Bible?",
+    "What is the message of Psalm 23?",
+    "How do I pray when I feel distant from God?",
+];
+
+function messageTime(value) {
+    const relative = formatRelative(value);
+    return relative ? `<time>${escapeHtml(relative)}</time>` : "";
+}
+
+function userMessageHtml(message) {
+    return `
+        <article class="message message-user" data-message-id="${Number(message.id) || ""}">
+            <div class="message-avatar" aria-hidden="true">You</div>
+            <div class="message-body">
+                <div class="message-content">${escapeHtml(message.content).replace(/\n/g, "<br>")}</div>
+                ${messageTime(message.created_at)}
+            </div>
+        </article>
+    `;
+}
+
+function assistantMessageHtml(message) {
+    return `
+        <article class="message message-assistant" data-message-id="${Number(message.id) || ""}">
+            <div class="message-avatar" aria-hidden="true">✧</div>
+            <div class="message-body">
+                <div class="message-content">${renderMessage(message.content)}</div>
+                ${messageTime(message.created_at)}
+            </div>
+        </article>
+    `;
+}
+
+function friendlyError(error) {
+    let message = error?.message || "Something went wrong.";
+
+    if (error?.status === 429 && error.retryAfter) {
+        message += ` Try again in about ${error.retryAfter} second${error.retryAfter === 1 ? "" : "s"}.`;
+    }
+
+    return message;
+}
+
+export default async function renderAI(root, ctx, route) {
+    const requestedId = Number.parseInt(route.segments[1] || "", 10) || null;
+    const initialDraft = route.query.get("draft") || "";
+
+    root.innerHTML = `
+        <header class="view-head">
+            <div>
+            <span class="eyebrow">Sheep's</span>
+                <h1>A conversation in <span class="accent">the Word.</span></h1>
+                <p class="view-sub">
+                    Ask questions, explore passages, and think through Scripture with Sheep's.
+                </p>
+            </div>
+        </header>
+
+        <div class="ai-layout">
+            <aside class="ai-sidebar">
+                <div class="ai-sidebar-head">
+                    <span class="eyebrow">CONVERSATIONS</span>
+                    <button class="button button-primary button-small" type="button" id="new-chat">
+                        + New
+                    </button>
+                </div>
+
+                <div class="conversation-list" id="conversation-list">
+                    <div class="conversation-empty">Loading…</div>
+                </div>
+            </aside>
+
+            <section class="ai-panel">
+                <div class="chat-area" id="chat-area"></div>
+
+                <form class="composer" id="composer">
+                    <label class="visually-hidden" for="composer-input">Your question</label>
+                    <textarea
+                        id="composer-input"
+                        rows="1"
+                        maxlength="20000"
+                        placeholder="Ask about a passage, a theme, or your walk in faith…"
+                    ></textarea>
+                    <button class="button button-primary" type="submit" id="send-button">
+                        Send
+                    </button>
+                </form>
+
+                <p class="composer-hint">Enter to send · Shift + Enter for a new line</p>
+            </section>
+        </div>
+    `;
+
+    const listElement = document.getElementById("conversation-list");
+    const chatArea = document.getElementById("chat-area");
+    const composer = document.getElementById("composer");
+    const input = document.getElementById("composer-input");
+    const sendButton = document.getElementById("send-button");
+    const newChatButton = document.getElementById("new-chat");
+
+    const state = {
+        conversations: [],
+        activeId: requestedId,
+        sending: false,
+    };
+
+    function autoResize() {
+        input.style.height = "auto";
+        input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+    }
+
+    function scrollToBottom() {
+        chatArea.scrollTop = chatArea.scrollHeight;
+    }
+
+    function renderConversationList() {
+        if (!state.conversations.length) {
+            listElement.innerHTML = '<p class="conversation-empty">No conversations yet.</p>';
+            return;
+        }
+
+        listElement.innerHTML = state.conversations
+            .map((conversation) => {
+                const active = Number(conversation.id) === state.activeId;
+
+                return `
+                    <div class="conversation-item${active ? " is-active" : ""}">
+                        <a class="conversation-open" href="#/ai/${Number(conversation.id)}">
+                            <span class="conversation-title">${escapeHtml(conversation.title)}</span>
+                            <span class="conversation-meta">${escapeHtml(formatRelative(conversation.updated_at))}</span>
+                        </a>
+                        <button
+                            class="conversation-delete"
+                            type="button"
+                            data-delete="${Number(conversation.id)}"
+                            aria-label="Delete conversation"
+                            title="Delete conversation"
+                        >✕</button>
+                    </div>
+                `;
+            })
+            .join("");
+    }
+
+    function renderEmptyChat() {
+        state.activeId = null;
+        renderConversationList();
+        document.title = "AI Bible Study | Sheep's";
+
+        chatArea.innerHTML = `
+            <div class="chat-empty">
+                <div class="chat-empty-icon" aria-hidden="true">✧</div>
+                <span class="eyebrow">SHEEP'S AI STUDY</span>
+                <h2>Ask anything about Scripture.</h2>
+                <p>
+                    Sheep's is here to help you understand passages, explore themes,
+                    and reflect on God's Word. Your conversation is saved to this guest session.
+                </p>
+
+                <div class="suggestion-grid">
+                    ${SUGGESTIONS.map(
+                        (suggestion) => `
+                            <button type="button" class="suggestion" data-suggestion="${escapeHtml(suggestion)}">
+                                ${escapeHtml(suggestion)}
+                            </button>
+                        `,
+                    ).join("")}
+                </div>
+            </div>
+        `;
+    }
+
+    function currentLog() {
+        return document.getElementById("chat-log") || chatArea;
+    }
+
+    function appendTyping() {
+        const element = document.createElement("article");
+        element.className = "message message-assistant is-typing";
+        element.dataset.typing = "true";
+        element.innerHTML = `
+            <div class="message-avatar" aria-hidden="true">✧</div>
+            <div class="message-body">
+                <div class="message-content typing-dots" aria-label="Sheep's is thinking">
+                    <span></span><span></span><span></span>
+                </div>
+            </div>
+        `;
+        currentLog().appendChild(element);
+        scrollToBottom();
+        return element;
+    }
+
+    function appendAssistant(message) {
+        const wrapper = document.createElement("div");
+        wrapper.innerHTML = assistantMessageHtml(message);
+        const element = wrapper.firstElementChild;
+        currentLog().appendChild(element);
+        scrollToBottom();
+    }
+
+    async function refreshConversationList() {
+        const data = await api.get("/api/ai/conversations/?limit=200");
+        state.conversations = data.conversations || [];
+        renderConversationList();
+    }
+
+    async function loadConversation(id) {
+        state.activeId = id;
+        renderConversationList();
+
+        chatArea.innerHTML = loadingView("Opening conversation…");
+        input.disabled = true;
+        sendButton.disabled = true;
+
+        try {
+            const [conversation, messages] = await Promise.all([
+                api.get(`/api/ai/conversations/${id}`),
+                api.get(`/api/ai/conversations/${id}/messages?limit=200`),
+            ]);
+
+            if (!ctx.isCurrent()) {
+                return;
+            }
+
+            const title = conversation.conversation?.title || "Conversation";
+            document.title = `${title} | Sheep's`;
+
+            chatArea.innerHTML = `
+                <div class="chat-head">
+                    <div>
+                        <span class="eyebrow">CONVERSATION</span>
+                        <h2>${escapeHtml(title)}</h2>
+                    </div>
+                    <button class="button button-ghost button-small" type="button" id="delete-conversation">
+                        Delete
+                    </button>
+                </div>
+
+                <div class="chat-log" id="chat-log">
+                    ${(messages.messages || []).map((message) =>
+                        message.role === "user"
+                            ? userMessageHtml(message)
+                            : assistantMessageHtml(message),
+                    ).join("")}
+                </div>
+            `;
+
+            const log = document.getElementById("chat-log");
+
+            if (!log.children.length) {
+                log.innerHTML = `
+                    <p class="chat-start-note">
+                        This conversation is waiting for its first question.
+                    </p>
+                `;
+            }
+
+            document.getElementById("delete-conversation").onclick = () => deleteConversation(id);
+            scrollToBottom();
+        } catch (error) {
+            if (!ctx.isCurrent() || ctx.signal.aborted) {
+                return;
+            }
+
+            if (error.status === 404) {
+                toast("That conversation no longer exists.", "warning");
+                renderEmptyChat();
+                return;
+            }
+
+            chatArea.innerHTML = errorView(
+                friendlyError(error),
+                '<button class="button button-primary" type="button" data-retry>Try again</button>',
+            );
+
+            chatArea.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+        } finally {
+            if (ctx.isCurrent()) {
+                input.disabled = false;
+                sendButton.disabled = false;
+            }
+        }
+    }
+
+    async function refreshListQuietly() {
+        try {
+            await refreshConversationList();
+        } catch (error) {
+            /* The chat itself still works; the sidebar can catch up later. */
+        }
+    }
+
+    async function sendMessage() {
+        const text = input.value.trim();
+
+        if (!text || state.sending) {
+            return;
+        }
+
+        if (!ctx.sessionReady) {
+            toast("AI study needs a connection to the API.", "warning");
+            return;
+        }
+
+        state.sending = true;
+        setBusy(sendButton, true, "Sending…");
+        input.disabled = true;
+
+        const failedDraft = text;
+        input.value = "";
+        autoResize();
+
+        // Optimistic user bubble.
+        const wrapper = document.createElement("div");
+        wrapper.innerHTML = userMessageHtml({ content: text, created_at: new Date().toISOString() });
+        const optimistic = wrapper.firstElementChild;
+        optimistic.dataset.optimistic = "true";
+
+        const empty = chatArea.querySelector(".chat-empty");
+
+        if (empty) {
+            chatArea.innerHTML = '<div class="chat-log" id="chat-log"></div>';
+        }
+
+        currentLog().appendChild(optimistic);
+        scrollToBottom();
+
+        const typing = appendTyping();
+
+        try {
+            let conversationId = state.activeId;
+
+            if (!conversationId) {
+                const title = text.length > 60 ? `${text.slice(0, 57)}…` : text;
+                const created = await api.post("/api/ai/conversations/", { title });
+
+                conversationId = created.conversation.id;
+                state.activeId = conversationId;
+                state.conversations.unshift(created.conversation);
+                renderConversationList();
+
+                window.history.replaceState(null, "", `#/ai/${conversationId}`);
+
+                const log = document.getElementById("chat-log");
+
+                if (log && !chatArea.querySelector(".chat-head")) {
+                    log.insertAdjacentHTML(
+                        "beforebegin",
+                        `
+                            <div class="chat-head">
+                                <div>
+                                    <span class="eyebrow">CONVERSATION</span>
+                                    <h2>${escapeHtml(created.conversation.title)}</h2>
+                                </div>
+                            </div>
+                        `,
+                    );
+                }
+            }
+
+            const response = await api.post(
+                `/api/ai/conversations/${conversationId}/messages`,
+                { content: text },
+            );
+
+            typing.remove();
+            appendAssistant(response.assistant_message);
+            refreshListQuietly();
+        } catch (error) {
+            typing.remove();
+            optimistic.remove();
+
+            if (!input.value.trim()) {
+                input.value = failedDraft;
+                autoResize();
+            }
+
+            if (error.status === 404) {
+                toast("That conversation no longer exists. Starting a new one.", "warning");
+                state.activeId = null;
+                ctx.navigate("#/ai");
+            } else {
+                toast(friendlyError(error), "warning");
+            }
+        } finally {
+            state.sending = false;
+            setBusy(sendButton, false);
+            input.disabled = false;
+            input.focus();
+        }
+    }
+
+    async function deleteConversation(id) {
+        const target = state.conversations.find((item) => Number(item.id) === Number(id));
+        const name = target?.title || "this conversation";
+
+        const confirmed = await confirmDialog({
+            title: "Delete this conversation?",
+            message: `“${name}” and all of its messages will be removed. This cannot be undone.`,
+            confirmLabel: "Delete",
+        });
+
+        if (!confirmed) {
+            return;
+        }
+
+        try {
+            await api.del(`/api/ai/conversations/${id}`);
+            toast("Conversation deleted.");
+
+            if (state.activeId === id) {
+                ctx.navigate("#/ai");
+            } else {
+                state.conversations = state.conversations.filter(
+                    (item) => Number(item.id) !== Number(id),
+                );
+                renderConversationList();
+            }
+        } catch (error) {
+            toast(friendlyError(error), "warning");
+        }
+    }
+
+    composer.onsubmit = (event) => {
+        event.preventDefault();
+        sendMessage();
+    };
+
+    input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            composer.requestSubmit();
+        }
+    });
+
+    input.addEventListener("input", autoResize);
+
+    newChatButton.onclick = () => {
+        ctx.navigate("#/ai");
+    };
+
+    listElement.onclick = (event) => {
+        const deleteButton = event.target.closest("[data-delete]");
+
+        if (deleteButton) {
+            event.preventDefault();
+            deleteConversation(Number(deleteButton.dataset.delete));
+        }
+    };
+
+    chatArea.onclick = (event) => {
+        const suggestion = event.target.closest("[data-suggestion]");
+
+        if (suggestion) {
+            input.value = suggestion.dataset.suggestion;
+            autoResize();
+            input.focus();
+        }
+    };
+
+    if (!ctx.sessionReady) {
+        chatArea.innerHTML = emptyState({
+            icon: "✧",
+            title: "AI study is unavailable",
+            message: "The API is offline right now. Reading the Bible still works; please reconnect to start a conversation.",
+            action: '<a class="button button-primary" href="#/read/JHN/3">Open the reader</a>',
+        });
+        input.disabled = true;
+        sendButton.disabled = true;
+        return;
+    }
+
+    try {
+        const data = await api.get("/api/ai/conversations/?limit=200");
+        state.conversations = data.conversations || [];
+        renderConversationList();
+    } catch (error) {
+        listElement.innerHTML = `<p class="conversation-empty">${escapeHtml(friendlyError(error))}</p>`;
+    }
+
+    if (requestedId) {
+        await loadConversation(requestedId);
+    } else {
+        renderEmptyChat();
+    }
+
+    if (initialDraft) {
+        input.value = initialDraft;
+        autoResize();
+        input.focus();
+    } else if (!input.disabled) {
+        input.focus();
+    }
+}

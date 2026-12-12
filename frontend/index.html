@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta
+        name="description"
+        content="Sheep's is your personal AI-powered Bible study companion."
+    >
+
+    <!-- API base. Leave empty when the app is served by the API itself. -->
+    <meta name="api-base" content="">
+
+    <meta name="theme-color" content="#F6F7F3">
+
+    <link rel="icon" href="/images/logo.webp" type="image/webp">
+
+    <title>Sheep's | Bible Study Companion</title>
+
+    <!-- Applied before the stylesheet so the chosen theme never flashes. -->
+    <script src="/js/theme-init.js"></script>
+
+    <link rel="stylesheet" href="index.css">
+</head>
+
+<body>
+
+    <a class="skip-link" href="#view">Skip to content</a>
+
+    <div class="app-shell">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar" id="sidebar">
+            <a href="#/home" class="brand">
+                <div class="brand-logo">
+                    <img src="/images/logo.webp" alt="" width="40" height="40">
+                </div>
+
+                <div class="brand-info">
+                    <h2>Sheep's</h2>
+                    <span>BIBLE COMPANION</span>
+                </div>
+            </a>
+
+            <div class="sidebar-divider"></div>
+
+            <nav class="sidebar-nav" aria-label="Main navigation">
+                <a class="nav-link" data-nav="home" href="#/home">
+                    <span class="nav-icon">⌂</span>
+                    <span>Home</span>
+                </a>
+
+                <a class="nav-link" data-nav="read" href="#/read/JHN/3">
+                    <span class="nav-icon">▤</span>
+                    <span>Read Bible</span>
+                </a>
+
+                <a class="nav-link" data-nav="ai" href="#/ai">
+                    <span class="nav-icon">✧</span>
+                    <span>Sheep's</span>
+                </a>
+
+                <p class="nav-heading library-heading">MY LIBRARY</p>
+
+                <a class="nav-link" data-nav="bookmarks" href="#/bookmarks">
+                    <span class="nav-icon">♡</span>
+                    <span>Bookmarks</span>
+                </a>
+
+                <a class="nav-link" data-nav="highlights" href="#/highlights">
+                    <span class="nav-icon">✎</span>
+                    <span>Highlights</span>
+                </a>
+
+                <a class="nav-link" data-nav="notes" href="#/notes">
+                    <span class="nav-icon">▧</span>
+                    <span>My Notes</span>
+                </a>
+
+                <a class="nav-link" data-nav="history" href="#/history">
+                    <span class="nav-icon">◷</span>
+                    <span>Reading History</span>
+                </a>
+            </nav>
+
+            <div class="sidebar-footer">
+                <p>Sheep's · A companion for your walk in faith.</p>
+            </div>
+        </aside>
+
+
+        <!-- MAIN CONTENT -->
+        <main class="main-content">
+
+            <!-- TOPBAR -->
+            <header class="topbar">
+                <div class="topbar-heading">
+                    <span class="eyebrow">YOUR PERSONAL BIBLE COMPANION</span>
+                    <p>Read. Reflect. Grow.</p>
+                </div>
+
+                <div class="topbar-actions">
+                    <label class="visually-hidden" for="font-size">Reading text size</label>
+                    <select id="font-size" class="pill-select" title="Reading text size">
+                        <option value="small">S</option>
+                        <option value="medium">M</option>
+                        <option value="large">L</option>
+                    </select>
+
+                    <button
+                        id="theme-toggle"
+                        class="icon-button"
+                        type="button"
+                        aria-label="Switch colour theme"
+                        title="Switch colour theme"
+                    >
+                        <span id="theme-icon" aria-hidden="true">☾</span>
+                    </button>
+
+                    <span class="guest-status" title="Your library is saved to an anonymous session in this browser.">
+                        <span class="status-dot" id="status-dot"></span>
+                        <span id="guest-status-text">Guest</span>
+                    </span>
+                </div>
+            </header>
+
+            <!-- PAGE VIEW -->
+            <div class="view" id="view" tabindex="-1">
+                <!--
+                    This fallback is replaced as soon as app.js boots. If it
+                    stays visible, the JavaScript never ran: the page was opened
+                    directly from disk or through another server instead of the
+                    backend at http://127.0.0.1:8000.
+                -->
+                <section class="boot-fallback">
+                    <span class="eyebrow">SHEEP'S</span>
+                    <h1>The study space did not load.</h1>
+                    <p>
+                        Open the app through the backend at
+                        <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a>,
+                        then refresh. Opening <code>index.html</code> directly
+                        from disk will not work because the page needs the API
+                        and its JavaScript modules.
+                    </p>
+                    <p>
+                        Already there? Make sure JavaScript is enabled and try
+                        a hard refresh (<kbd>Ctrl</kbd> + <kbd>F5</kbd>).
+                    </p>
+                    <noscript>
+                        <p>
+                            JavaScript is currently disabled in this browser.
+                            Sheep's needs it for reading, notes and AI study.
+                        </p>
+                    </noscript>
+                </section>
+            </div>
+
+        </main>
+    </div>
+
+
+    <!-- TOAST -->
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+
+    <!-- CONFIRM DIALOG -->
+    <dialog class="dialog" id="confirm-dialog">
+        <form method="dialog" class="dialog-form">
+            <div class="dialog-head">
+                <div>
+                    <span class="eyebrow">PLEASE CONFIRM</span>
+                    <h2 id="confirm-title">Delete this item?</h2>
+                </div>
+            </div>
+
+            <p class="dialog-copy" id="confirm-message">
+                This cannot be undone.
+            </p>
+
+            <div class="dialog-actions">
+                <button value="cancel" class="button button-ghost">Cancel</button>
+                <button value="confirm" class="button button-danger" id="confirm-ok">
+                    Delete
+                </button>
+            </div>
+        </form>
+    </dialog>
+
+
+    <!-- NOTE DIALOG -->
+    <dialog class="dialog dialog-wide" id="note-dialog">
+        <form class="dialog-form" id="note-form" novalidate>
+            <div class="dialog-head">
+                <div>
+                    <span class="eyebrow">PERSONAL NOTE</span>
+                    <h2 id="note-dialog-title">New note</h2>
+                </div>
+                <button
+                    type="button"
+                    class="icon-button"
+                    data-close-dialog
+                    aria-label="Close"
+                >✕</button>
+            </div>
+
+            <label class="field">
+                <span>Title</span>
+                <input
+                    id="note-title"
+                    name="title"
+                    type="text"
+                    maxlength="255"
+                    autocomplete="off"
+                    required
+                >
+            </label>
+
+            <label class="field">
+                <span>Note</span>
+                <textarea
+                    id="note-content"
+                    name="content"
+                    rows="7"
+                    maxlength="16000"
+                    required
+                ></textarea>
+            </label>
+
+            <details class="field-details" id="note-reference-details">
+                <summary>Attach a Bible reference (optional)</summary>
+
+                <div class="field-row">
+                    <label class="field">
+                        <span>Book</span>
+                        <select id="note-book" name="book">
+                            <option value="">None</option>
+                        </select>
+                    </label>
+
+                    <label class="field">
+                        <span>Chapter</span>
+                        <input
+                            id="note-chapter"
+                            name="chapter"
+                            type="number"
+                            min="1"
+                            max="150"
+                            inputmode="numeric"
+                        >
+                    </label>
+
+                    <label class="field">
+                        <span>Verse</span>
+                        <input
+                            id="note-verse"
+                            name="verse"
+                            type="number"
+                            min="1"
+                            max="176"
+                            inputmode="numeric"
+                        >
+                    </label>
+                </div>
+            </details>
+
+            <p class="form-error" id="note-error" role="alert" hidden></p>
+
+            <div class="dialog-actions">
+                <button type="button" class="button button-ghost" data-close-dialog>
+                    Cancel
+                </button>
+                <button type="submit" class="button button-primary" id="note-save">
+                    Save note
+                </button>
+            </div>
+        </form>
+    </dialog>
+
+
+    <!-- HIGHLIGHT DIALOG -->
+    <dialog class="dialog" id="highlight-dialog">
+        <form class="dialog-form" id="highlight-form">
+            <div class="dialog-head">
+                <div>
+                    <span class="eyebrow">HIGHLIGHT VERSE</span>
+                    <h2 id="highlight-title">Choose a colour</h2>
+                </div>
+                <button
+                    type="button"
+                    class="icon-button"
+                    data-close-dialog
+                    aria-label="Close"
+                >✕</button>
+            </div>
+
+            <div class="color-options" id="highlight-colors" role="radiogroup" aria-label="Highlight colour">
+                <button type="button" class="color-option" data-color="sage" role="radio" aria-checked="false">
+                    <span class="color-swatch swatch-sage"></span>
+                    Sage
+                </button>
+                <button type="button" class="color-option" data-color="yellow" role="radio" aria-checked="false">
+                    <span class="color-swatch swatch-yellow"></span>
+                    Yellow
+                </button>
+                <button type="button" class="color-option" data-color="green" role="radio" aria-checked="false">
+                    <span class="color-swatch swatch-green"></span>
+                    Green
+                </button>
+                <button type="button" class="color-option" data-color="blue" role="radio" aria-checked="false">
+                    <span class="color-swatch swatch-blue"></span>
+                    Blue
+                </button>
+                <button type="button" class="color-option" data-color="pink" role="radio" aria-checked="false">
+                    <span class="color-swatch swatch-pink"></span>
+                    Pink
+                </button>
+                <button type="button" class="color-option" data-color="purple" role="radio" aria-checked="false">
+                    <span class="color-swatch swatch-purple"></span>
+                    Purple
+                </button>
+            </div>
+
+            <p class="form-error" id="highlight-error" role="alert" hidden></p>
+
+            <div class="dialog-actions">
+                <button
+                    type="button"
+                    class="button button-ghost"
+                    id="highlight-remove"
+                    hidden
+                >
+                    Remove highlight
+                </button>
+                <span class="dialog-spacer"></span>
+                <button type="button" class="button button-ghost" data-close-dialog>
+                    Cancel
+                </button>
+                <button type="submit" class="button button-primary" id="highlight-save">
+                    Save
+                </button>
+            </div>
+        </form>
+    </dialog>
+
+
+    <script type="module" src="/js/app.js"></script>
+
+</body>
+</html>
