@@ -85,12 +85,64 @@ def get_conversation_history(
         if not content:
             continue
 
+        # Gemini conversations must start with a user turn. Trimming the
+        # oldest messages can leave an assistant message at the front.
+        if not history and row["role"] != "user":
+            continue
+
         history.append({
             "role": row["role"],
             "content": content[:MAX_HISTORY_CONTENT_LENGTH]
         })
 
-    return history
+    # Gemini expects user/model turns. If a rare failure left two messages
+    # with the same role in a row, fold them together.
+    merged = []
+
+    for item in history:
+        if merged and merged[-1]["role"] == item["role"]:
+            merged[-1]["content"] += "\n\n" + item["content"]
+        else:
+            merged.append(dict(item))
+
+    return merged
+
+
+def get_last_scripture_citations(
+    db: Session,
+    conversation_id: int,
+):
+    """Return citations from the latest assistant turn, if any.
+
+    Only the immediately preceding assistant message counts. Looking further
+    back would make an unrelated question reuse a much older passage.
+    """
+
+    result = db.execute(
+        text("""
+            SELECT citations
+            FROM ai_messages
+            WHERE conversation_id = :conversation_id
+              AND role = 'assistant'
+            ORDER BY id DESC
+            LIMIT 1
+        """),
+        {
+            "conversation_id": conversation_id
+        }
+    )
+
+    row = result.mappings().first()
+
+    if row is None:
+        return None
+
+    value = decode_citations(row["citations"])
+
+    if not isinstance(value, dict):
+        return None
+
+    return value
 
 
 def save_assistant_message(
