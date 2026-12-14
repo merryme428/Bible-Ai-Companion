@@ -316,36 +316,56 @@ function bindShell() {
  * ---------------------------------------------------------------------- */
 
 async function boot() {
-    bindShell();
-    syncShellControls();
-
-    // Warm the Bible metadata in the background; the reader awaits it.
-    getBooks().catch(() => {});
+    window.__sheepsBooted = true;
 
     try {
-        await api.ensureSession();
-        sessionReady = true;
-        updateConnectionStatus();
-    } catch (error) {
-        sessionReady = false;
-        updateConnectionStatus(error);
-        toast("Library features are unavailable while the API is offline.", "warning");
-    }
+        bindShell();
+        syncShellControls();
 
-    if (sessionReady) {
+        // Warm the Bible metadata in the background; the reader awaits it.
+        getBooks().catch(() => {});
+
         try {
-            await loadPreferences();
+            await api.ensureSession();
+            sessionReady = true;
+            updateConnectionStatus();
         } catch (error) {
-            // Keep the locally saved theme/size from theme-init.js.
-            const current = getPreferences();
+            sessionReady = false;
+            updateConnectionStatus(error);
+            toast("Library features are unavailable while the API is offline.", "warning");
+        }
 
-            if (current) {
-                applyPreferences(current);
+        if (sessionReady) {
+            try {
+                await loadPreferences();
+            } catch (error) {
+                if (error?.status === 401) {
+                    sessionReady = false;
+                    updateConnectionStatus(error);
+                    toast(
+                        "Browser cookies are blocked or not persisting, so guest library features are unavailable.",
+                        "warning",
+                    );
+                } else {
+                    // Keep the locally saved theme/size from theme-init.js.
+                    const current = getPreferences();
+
+                    if (current) {
+                        applyPreferences(current);
+                    }
+                }
             }
         }
-    }
 
-    await renderRoute();
+        await renderRoute();
+    } catch (error) {
+        console.error(error);
+        view.innerHTML = errorView(
+            error?.message || "Unable to initialize Sheep's.",
+            '<button class="button button-primary" type="button" data-boot-retry>Try again</button>',
+        );
+        view.querySelector("[data-boot-retry]")?.addEventListener("click", () => boot());
+    }
 }
 
 boot();

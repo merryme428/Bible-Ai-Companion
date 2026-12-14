@@ -5,8 +5,31 @@
  * expired the request is retried once after a fresh guest session is created.
  */
 
-const metaBase = document.querySelector('meta[name="api-base"]');
-const API_BASE = (metaBase?.content || "").replace(/\/+$/, "");
+const PRODUCTION_API_BASE = "https://bible-ai-companion.onrender.com";
+
+function resolveApiBase() {
+    const metaBase = document.querySelector('meta[name="api-base"]');
+    const configured = (metaBase?.content || "").trim().replace(/\/+$/, "");
+
+    if (configured) {
+        return configured;
+    }
+
+    const { hostname, origin } = window.location;
+
+    if (
+        !hostname
+        || hostname === "localhost"
+        || hostname === "127.0.0.1"
+        || origin === PRODUCTION_API_BASE
+    ) {
+        return "";
+    }
+
+    return PRODUCTION_API_BASE;
+}
+
+export const API_BASE = resolveApiBase();
 
 const REQUEST_TIMEOUT_MS = 60_000;
 
@@ -62,11 +85,33 @@ export async function ensureSession({ force = false } = {}) {
 
     if (!sessionPromise) {
         sessionPromise = (async () => {
-            const response = await fetch(`${API_BASE}/api/guest/session`, {
-                method: "POST",
-                credentials: "include",
-                headers: { Accept: "application/json" },
-            });
+            const timeout = new AbortController();
+            const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
+
+            let response;
+
+            try {
+                response = await fetch(`${API_BASE}/api/guest/session`, {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { Accept: "application/json" },
+                    signal: timeout.signal,
+                });
+            } catch (error) {
+                if (error.name === "AbortError") {
+                    throw new ApiError(
+                        "The server took too long to respond. Please try again.",
+                        { status: 0 },
+                    );
+                }
+
+                throw new ApiError(
+                    "Unable to reach the server. Check that the backend is running.",
+                    { status: 0 },
+                );
+            } finally {
+                clearTimeout(timer);
+            }
 
             if (!response.ok) {
                 throw new ApiError(await readError(response), {

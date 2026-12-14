@@ -24,6 +24,8 @@ FRONTEND_DIR = PROJECT_ROOT / "frontend"
 IMAGES_DIR = PROJECT_ROOT / "images"
 DIST_DIR = PROJECT_ROOT / "dist"
 
+_DEFAULT_API_BASE = "https://bible-ai-companion.onrender.com"
+
 _META_PATTERN = re.compile(
     r'(<meta\s+name=["\']api-base["\']\s+content=["\'])([^"\']*)(["\']\s*/?>)',
     re.IGNORECASE,
@@ -39,9 +41,7 @@ def resolve_api_base() -> str:
 
     host = os.getenv("API_HOST", "").strip().rstrip("/")
     if not host:
-        raise ValueError(
-            "Set API_BASE_URL or API_HOST before building the static site."
-        )
+        return _DEFAULT_API_BASE
 
     if host.startswith(("http://", "https://")):
         return host

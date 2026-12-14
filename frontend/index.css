@@ -702,6 +702,10 @@ img {
     flex-wrap: wrap;
 }
 
+html:not(.has-js) #boot-loading {
+    display: none;
+}
+
 .view-loading {
     display: flex;
     align-items: center;

@@ -21,7 +21,7 @@
     <!-- Applied before the stylesheet so the chosen theme never flashes. -->
     <script src="/js/theme-init.js"></script>
 
-    <link rel="stylesheet" href="index.css">
+    <link rel="stylesheet" href="/index.css">
 </head>
 
 <body>
@@ -127,33 +127,21 @@
 
             <!-- PAGE VIEW -->
             <div class="view" id="view" tabindex="-1">
-                <!--
-                    This fallback is replaced as soon as app.js boots. If it
-                    stays visible, the JavaScript never ran: the page was opened
-                    directly from disk or through another server instead of the
-                    backend at http://127.0.0.1:8000.
-                -->
-                <section class="boot-fallback">
-                    <span class="eyebrow">SHEEP'S</span>
-                    <h1>The study space did not load.</h1>
-                    <p>
-                        Open the app through the backend at
-                        <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a>,
-                        then refresh. Opening <code>index.html</code> directly
-                        from disk will not work because the page needs the API
-                        and its JavaScript modules.
-                    </p>
-                    <p>
-                        Already there? Make sure JavaScript is enabled and try
-                        a hard refresh (<kbd>Ctrl</kbd> + <kbd>F5</kbd>).
-                    </p>
-                    <noscript>
+                <div class="view-loading" id="boot-loading" role="status" aria-live="polite">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Loading Sheep's…</span>
+                </div>
+
+                <noscript>
+                    <section class="empty-state error-state">
+                        <div class="empty-icon" aria-hidden="true">!</div>
+                        <h3>JavaScript is required</h3>
                         <p>
-                            JavaScript is currently disabled in this browser.
-                            Sheep's needs it for reading, notes and AI study.
+                            Sheep's needs JavaScript enabled for Bible reading,
+                            notes, and AI study.
                         </p>
-                    </noscript>
-                </section>
+                    </section>
+                </noscript>
             </div>
 
         </main>
@@ -344,7 +332,7 @@
     </dialog>
 
 
-    <script type="module" src="/js/app.js"></script>
+    <script type="module" src="/js/app.js" data-app-entry></script>
 
 </body>
 </html>

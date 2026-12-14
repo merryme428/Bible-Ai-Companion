@@ -1,7 +1,7 @@
 services:
   # FastAPI backend API
   - type: web
-    name: sheeps-api
+    name: bible-ai-companion
     runtime: python
     buildCommand: pip install -r backend/requirements.txt
     startCommand: python -m backend.run
@@ -19,10 +19,10 @@ services:
         value: "true"
       - key: COOKIE_SAMESITE
         value: none
-      # Update this if Render appends a suffix to sheeps-web or you attach a custom domain.
-      # Using a static string here avoids a circular fromService loop with sheeps-web.
+      # Update this if you attach a custom domain to the static site.
+      # Using a static string here avoids a circular fromService loop with sheeps-companion.
       - key: ALLOWED_ORIGINS
-        value: https://sheeps-web.onrender.com
+        value: https://sheeps-companion.onrender.com
       - key: GEMINI_API_KEY
         sync: false
       - key: DB_HOST
@@ -40,7 +40,7 @@ services:
 
   # Static frontend site
   - type: web
-    name: sheeps-web
+    name: sheeps-companion
     runtime: static
     buildCommand: python scripts/build_static.py
     staticPublishPath: dist
@@ -48,7 +48,7 @@ services:
       - key: API_HOST
         fromService:
           type: web
-          name: sheeps-api
+          name: bible-ai-companion
           property: host
     routes:
       - type: rewrite
