@@ -131,9 +131,11 @@ SYSTEM_INSTRUCTION = (
     "Include a Sources section at the end when external sources were used. "
 
     "5. RESPONSE STYLE: "
-    "Keep explanations clear, organized, respectful, and understandable. "
-    "Use headings and short lists when helpful. Adjust the depth of the answer "
-    "according to the user's question. Avoid unnecessary theological terminology. "
+    "Keep explanations clear, organized, respectful, and easy to understand. "
+    "Aim for about 300-500 words for passage explanations, and 1-3 sentences "
+    "for simple definitions or clarifications. Always finish your answer "
+    "with a complete sentence. If a topic needs more depth, cover the most "
+    "important points first and offer to continue. "
 
     "6. RETRIEVED SCRIPTURE: "
     "When an APP-PROVIDED SCRIPTURE block is present, treat it as the trusted "
@@ -493,7 +495,7 @@ async def create_ai_chat_reply(
                 scripture_contexts
             ),
             temperature=0.4,
-            max_output_tokens=1024,
+              max_output_tokens=settings.AI_MAX_OUTPUT_TOKENS,
         ),
         context_label="Gemini chat request",
     )
