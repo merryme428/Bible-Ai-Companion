@@ -173,10 +173,13 @@ _DEFAULT_DEV_ORIGINS: tuple[str, ...] = (
     "http://127.0.0.1:5500",
 )
 
-ALLOWED_ORIGINS = _env_list(
-    "ALLOWED_ORIGINS",
-    () if IS_PRODUCTION else _DEFAULT_DEV_ORIGINS,
-)
+ALLOWED_ORIGINS = [
+    origin.rstrip("/")
+    for origin in _env_list(
+        "ALLOWED_ORIGINS",
+        () if IS_PRODUCTION else _DEFAULT_DEV_ORIGINS,
+    )
+]
 
 if "*" in ALLOWED_ORIGINS:
     raise ValueError(
@@ -188,6 +191,12 @@ ALLOWED_HOSTS = _env_list(
     "ALLOWED_HOSTS",
     () if IS_PRODUCTION else ("*",),
 )
+
+if not ALLOWED_HOSTS and IS_PRODUCTION:
+    # Render injects RENDER_EXTERNAL_HOSTNAME with the service's exact domain.
+    _render_host = _env("RENDER_EXTERNAL_HOSTNAME")
+    if _render_host:
+        ALLOWED_HOSTS = [_render_host]
 
 if "*" in ALLOWED_HOSTS and IS_PRODUCTION:
     raise ValueError(

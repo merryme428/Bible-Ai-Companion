@@ -1,0 +1,66 @@
+services:
+  # FastAPI backend API
+  - type: web
+    name: sheeps-api
+    runtime: python
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: python -m backend.run
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: ENABLE_DOCS
+        value: "false"
+      - key: HOST
+        value: 0.0.0.0
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: none
+      # Update this if Render appends a suffix to sheeps-web or you attach a custom domain.
+      # Using a static string here avoids a circular fromService loop with sheeps-web.
+      - key: ALLOWED_ORIGINS
+        value: https://sheeps-web.onrender.com
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        value: sheeps_db
+      - key: DB_SSL
+        value: "true"
+
+  # Static frontend site
+  - type: web
+    name: sheeps-web
+    runtime: static
+    buildCommand: python scripts/build_static.py
+    staticPublishPath: dist
+    envVars:
+      - key: API_HOST
+        fromService:
+          type: web
+          name: sheeps-api
+          property: host
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
