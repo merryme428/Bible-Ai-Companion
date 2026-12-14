@@ -34,46 +34,82 @@ export const API_BASE = resolveApiBase();
 const REQUEST_TIMEOUT_MS = 60_000;
 
 export class ApiError extends Error {
-    constructor(message, { status = 0, retryAfter = 0 } = {}) {
+    constructor(
+        message,
+        {
+            status = 0,
+            retryAfter = 0,
+            code = "",
+            retryable = false,
+            userMessageId = null,
+            conversationId = null,
+        } = {},
+    ) {
         super(message);
         this.name = "ApiError";
         this.status = status;
         this.retryAfter = retryAfter;
+        this.code = code;
+        this.retryable = retryable;
+        this.userMessageId = userMessageId;
+        this.conversationId = conversationId;
     }
 }
 
 async function readError(response) {
-    let detail = "";
+    let rawDetail = "";
 
     try {
         const body = await response.json();
-        detail = body?.detail ?? "";
+        rawDetail = body?.detail ?? "";
     } catch (error) {
-        detail = "";
+        rawDetail = "";
     }
 
-    if (Array.isArray(detail)) {
-        detail = detail
+    let message = "";
+    let code = "";
+    let retryable = false;
+    let userMessageId = null;
+    let conversationId = null;
+
+    if (Array.isArray(rawDetail)) {
+        message = rawDetail
             .map((item) => item?.msg || item?.message || "")
             .filter(Boolean)
             .join(" ");
+    } else if (rawDetail && typeof rawDetail === "object") {
+        message = typeof rawDetail.message === "string" ? rawDetail.message : "";
+        code = typeof rawDetail.code === "string" ? rawDetail.code : "";
+        retryable = Boolean(rawDetail.retryable);
+        userMessageId = Number(rawDetail.user_message_id) || null;
+        conversationId = Number(rawDetail.conversation_id) || null;
+    } else if (typeof rawDetail === "string") {
+        message = rawDetail;
     }
 
-    if (!detail || typeof detail !== "string") {
+    if (!message) {
         if (response.status === 401) {
-            detail = "Your guest session has expired. Please refresh the page.";
+            message = "Your guest session has expired. Please refresh the page.";
         } else if (response.status === 404) {
-            detail = "The requested item could not be found.";
+            message = "The requested item could not be found.";
         } else if (response.status === 429) {
-            detail = "Too many requests. Please wait a moment and try again.";
+            message = "Too many requests. Please wait a moment and try again.";
+        } else if (response.status === 503) {
+            message = "The AI service is temporarily unavailable. Please try again in a moment.";
         } else if (response.status >= 500) {
-            detail = "The server had a problem. Please try again.";
+            message = "The server had a problem. Please try again.";
         } else {
-            detail = `Request failed (${response.status}).`;
+            message = `Request failed (${response.status}).`;
         }
     }
 
-    return detail;
+    return {
+        message,
+        code,
+        retryable,
+        userMessageId,
+        conversationId,
+    };
 }
 
 let sessionPromise = null;
@@ -114,8 +150,10 @@ export async function ensureSession({ force = false } = {}) {
             }
 
             if (!response.ok) {
-                throw new ApiError(await readError(response), {
+                const parsed = await readError(response);
+                throw new ApiError(parsed.message, {
                     status: response.status,
+                    ...parsed,
                 });
             }
 
@@ -182,9 +220,11 @@ async function request(path, { method = "GET", body, signal } = {}, retried = fa
     }
 
     if (!response.ok) {
-        throw new ApiError(await readError(response), {
+        const parsed = await readError(response);
+        throw new ApiError(parsed.message, {
             status: response.status,
             retryAfter: Number.parseInt(response.headers.get("Retry-After") || "0", 10) || 0,
+            ...parsed,
         });
     }
 

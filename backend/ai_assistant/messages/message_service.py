@@ -56,6 +56,37 @@ def get_message(
     return result.mappings().first()
 
 
+def get_following_message(
+    db: Session,
+    conversation_id: int,
+    user_message_id: int,
+):
+    """Return the message immediately following ``user_message_id``, if any."""
+
+    result = db.execute(
+        text("""
+            SELECT
+                id,
+                conversation_id,
+                role,
+                content,
+                citations,
+                created_at
+            FROM ai_messages
+            WHERE conversation_id = :conversation_id
+              AND id > :user_message_id
+            ORDER BY id ASC
+            LIMIT 1
+        """),
+        {
+            "conversation_id": conversation_id,
+            "user_message_id": user_message_id
+        }
+    )
+
+    return result.mappings().first()
+
+
 def get_conversation_history(
     db: Session,
     conversation_id: int,

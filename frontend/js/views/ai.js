@@ -207,7 +207,40 @@ export default async function renderAI(root, ctx, route) {
         return element;
     }
 
+    function clearRetryNotice() {
+        chatArea.querySelectorAll("[data-retry-notice]").forEach((node) => node.remove());
+    }
+
+    function appendRetryNotice({ conversationId, userMessageId, message, retryable = true }) {
+        clearRetryNotice();
+
+        const notice = document.createElement("div");
+        notice.className = "chat-retry-notice";
+        notice.dataset.retryNotice = "true";
+        notice.setAttribute("role", "status");
+        notice.innerHTML = `
+            <div class="chat-retry-copy">
+                <span class="chat-retry-icon" aria-hidden="true">!</span>
+                <p>${escapeHtml(message)}</p>
+            </div>
+            ${
+                retryable && conversationId && userMessageId
+                    ? '<button class="button button-ghost button-small" type="button" data-retry-reply>Retry</button>'
+                    : ""
+            }
+        `;
+
+        const retryButton = notice.querySelector("[data-retry-reply]");
+        if (retryButton) {
+            retryButton.onclick = () => retrySavedMessage(conversationId, userMessageId);
+        }
+
+        currentLog().appendChild(notice);
+        scrollToBottom();
+    }
+
     function appendAssistant(message) {
+        clearRetryNotice();
         const wrapper = document.createElement("div");
         wrapper.innerHTML = assistantMessageHtml(message);
         const element = wrapper.firstElementChild;
@@ -242,6 +275,8 @@ export default async function renderAI(root, ctx, route) {
             const title = conversation.conversation?.title || "Conversation";
             document.title = `${title} | Sheep's`;
 
+            const list = messages.messages || [];
+
             chatArea.innerHTML = `
                 <div class="chat-head">
                     <div>
@@ -254,7 +289,7 @@ export default async function renderAI(root, ctx, route) {
                 </div>
 
                 <div class="chat-log" id="chat-log">
-                    ${(messages.messages || []).map((message) =>
+                    ${list.map((message) =>
                         message.role === "user"
                             ? userMessageHtml(message)
                             : assistantMessageHtml(message),
@@ -270,6 +305,16 @@ export default async function renderAI(root, ctx, route) {
                         This conversation is waiting for its first question.
                     </p>
                 `;
+            } else {
+                const lastMessage = list[list.length - 1];
+                if (lastMessage && lastMessage.role === "user" && Number(lastMessage.id)) {
+                    appendRetryNotice({
+                        conversationId: id,
+                        userMessageId: Number(lastMessage.id),
+                        message: "Sheep's didn't finish replying to this message yet.",
+                        retryable: true,
+                    });
+                }
             }
 
             document.getElementById("delete-conversation").onclick = () => deleteConversation(id);
@@ -307,6 +352,53 @@ export default async function renderAI(root, ctx, route) {
         }
     }
 
+    async function retrySavedMessage(conversationId, userMessageId) {
+        if (state.sending || !conversationId || !userMessageId) {
+            return;
+        }
+
+        if (!ctx.sessionReady) {
+            toast("AI study needs a connection to the API.", "warning");
+            return;
+        }
+
+        state.sending = true;
+        setBusy(sendButton, true, "Retrying…");
+        input.disabled = true;
+        clearRetryNotice();
+
+        const typing = appendTyping();
+
+        try {
+            const response = await api.post(
+                `/api/ai/conversations/${conversationId}/messages/${userMessageId}/retry`,
+            );
+
+            typing.remove();
+            appendAssistant(response.assistant_message);
+            refreshListQuietly();
+        } catch (error) {
+            typing.remove();
+
+            if (error.status === 404) {
+                toast("That message or conversation no longer exists.", "warning");
+                state.activeId = null;
+                ctx.navigate("#/ai");
+            } else {
+                appendRetryNotice({
+                    conversationId,
+                    userMessageId,
+                    message: friendlyError(error),
+                    retryable: error.retryable !== false,
+                });
+            }
+        } finally {
+            state.sending = false;
+            setBusy(sendButton, false);
+            input.disabled = false;
+        }
+    }
+
     async function sendMessage() {
         const text = input.value.trim();
 
@@ -322,6 +414,7 @@ export default async function renderAI(root, ctx, route) {
         state.sending = true;
         setBusy(sendButton, true, "Sending…");
         input.disabled = true;
+        clearRetryNotice();
 
         const failedDraft = text;
         input.value = "";
@@ -344,9 +437,9 @@ export default async function renderAI(root, ctx, route) {
 
         const typing = appendTyping();
 
-        try {
-            let conversationId = state.activeId;
+        let conversationId = state.activeId;
 
+        try {
             if (!conversationId) {
                 const title = text.length > 60 ? `${text.slice(0, 57)}…` : text;
                 const created = await api.post("/api/ai/conversations/", { title });
@@ -381,23 +474,43 @@ export default async function renderAI(root, ctx, route) {
             );
 
             typing.remove();
+            if (response.data?.id) {
+                optimistic.dataset.messageId = String(response.data.id);
+            }
+            delete optimistic.dataset.optimistic;
             appendAssistant(response.assistant_message);
             refreshListQuietly();
         } catch (error) {
             typing.remove();
-            optimistic.remove();
 
-            if (!input.value.trim()) {
-                input.value = failedDraft;
-                autoResize();
-            }
+            if (error?.userMessageId) {
+                // User message was already persisted; keep it visible and let
+                // the user retry AI generation without duplicating their turn.
+                optimistic.dataset.messageId = String(error.userMessageId);
+                delete optimistic.dataset.optimistic;
 
-            if (error.status === 404) {
-                toast("That conversation no longer exists. Starting a new one.", "warning");
-                state.activeId = null;
-                ctx.navigate("#/ai");
+                appendRetryNotice({
+                    conversationId: error.conversationId || conversationId,
+                    userMessageId: error.userMessageId,
+                    message: friendlyError(error),
+                    retryable: error.retryable !== false,
+                });
+                refreshListQuietly();
             } else {
-                toast(friendlyError(error), "warning");
+                optimistic.remove();
+
+                if (!input.value.trim()) {
+                    input.value = failedDraft;
+                    autoResize();
+                }
+
+                if (error.status === 404) {
+                    toast("That conversation no longer exists. Starting a new one.", "warning");
+                    state.activeId = null;
+                    ctx.navigate("#/ai");
+                } else {
+                    toast(friendlyError(error), "warning");
+                }
             }
         } finally {
             state.sending = false;
