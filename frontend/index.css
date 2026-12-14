@@ -1909,6 +1909,7 @@ html:not(.has-js) #boot-loading {
     line-height: 1.65;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
+      line-clamp: 3;
 }
 
 .library-preview.is-loading {
@@ -1980,6 +1981,7 @@ html:not(.has-js) #boot-loading {
     white-space: pre-line;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 5;
+      line-clamp: 5;
 }
 
 .note-actions {
