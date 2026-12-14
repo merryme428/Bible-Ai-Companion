@@ -117,7 +117,7 @@ WORKERS = _env_int("WORKERS", 1, minimum=1)
 # ---------------------------------------------------------------------------
 
 GEMINI_API_KEY = _env("GEMINI_API_KEY")
-GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-2.5-flash-lite")
+GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-3.5-flash-lite")
 AI_REQUEST_TIMEOUT_SECONDS = _env_int(
     "AI_REQUEST_TIMEOUT_SECONDS", 30, minimum=1
 )
