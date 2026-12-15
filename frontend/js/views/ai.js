@@ -19,6 +19,9 @@ const SUGGESTIONS = [
     "How do I pray when I feel distant from God?",
 ];
 
+const DESKTOP_PLACEHOLDER = "Ask about a passage, a theme, or your walk in faith…";
+const MOBILE_PLACEHOLDER = "Ask about Scripture…";
+
 function messageTime(value) {
     const relative = formatRelative(value);
     return relative ? `<time>${escapeHtml(relative)}</time>` : "";
@@ -74,12 +77,21 @@ export default async function renderAI(root, ctx, route) {
         </header>
 
         <div class="ai-layout">
-            <aside class="ai-sidebar">
+            <aside class="ai-sidebar" id="ai-sidebar" aria-label="Conversation history">
                 <div class="ai-sidebar-head">
                     <span class="eyebrow">CONVERSATIONS</span>
-                    <button class="button button-primary button-small" type="button" id="new-chat">
-                        + New
-                    </button>
+                    <div class="ai-sidebar-head-actions">
+                        <button class="button button-primary button-small" type="button" id="new-chat">
+                            + New Chat
+                        </button>
+                        <button
+                            class="icon-button ai-drawer-close"
+                            type="button"
+                            id="ai-drawer-close"
+                            aria-label="Close conversations"
+                            title="Close conversations"
+                        >✕</button>
+                    </div>
                 </div>
 
                 <div class="conversation-list" id="conversation-list">
@@ -88,6 +100,26 @@ export default async function renderAI(root, ctx, route) {
             </aside>
 
             <section class="ai-panel">
+                <div class="ai-mobile-bar">
+                    <button
+                        class="ai-drawer-toggle"
+                        type="button"
+                        id="ai-drawer-toggle"
+                        aria-controls="ai-sidebar"
+                        aria-expanded="false"
+                    >
+                        <span class="ai-drawer-toggle-icon" aria-hidden="true">☰</span>
+                        <span>Conversations</span>
+                    </button>
+                    <button
+                        class="button button-primary button-small"
+                        type="button"
+                        id="new-chat-mobile"
+                    >
+                        + New Chat
+                    </button>
+                </div>
+
                 <div class="chat-area" id="chat-area"></div>
 
                 <form class="composer" id="composer">
@@ -106,6 +138,8 @@ export default async function renderAI(root, ctx, route) {
                 <p class="composer-hint">Enter to send · Shift + Enter for a new line</p>
             </section>
         </div>
+
+        <div class="ai-drawer-backdrop" id="ai-drawer-backdrop" aria-hidden="true"></div>
     `;
 
     const listElement = document.getElementById("conversation-list");
@@ -114,12 +148,132 @@ export default async function renderAI(root, ctx, route) {
     const input = document.getElementById("composer-input");
     const sendButton = document.getElementById("send-button");
     const newChatButton = document.getElementById("new-chat");
+    const newChatMobileButton = document.getElementById("new-chat-mobile");
+    const sidebar = document.getElementById("ai-sidebar");
+    const drawerBackdrop = document.getElementById("ai-drawer-backdrop");
+    const drawerToggle = document.getElementById("ai-drawer-toggle");
+    const drawerClose = document.getElementById("ai-drawer-close");
+    const mobileDrawerQuery = window.matchMedia("(max-width: 980px)");
 
     const state = {
         conversations: [],
         activeId: requestedId,
         sending: false,
+        drawerOpen: false,
+        drawerReturnFocus: null,
     };
+
+    const FOCUSABLE_SELECTOR = [
+        "a[href]",
+        "button:not([disabled])",
+        "input:not([disabled])",
+        "select:not([disabled])",
+        "textarea:not([disabled])",
+        '[tabindex]:not([tabindex="-1"])',
+    ].join(",");
+
+    function setDrawerState(open, { focus = false, returnFocus = false } = {}) {
+        if (!sidebar || !drawerBackdrop || !drawerToggle) {
+            return;
+        }
+
+        const shouldOpen = mobileDrawerQuery.matches && Boolean(open);
+
+        if (shouldOpen && !state.drawerOpen) {
+            state.drawerReturnFocus = document.activeElement;
+        }
+
+        state.drawerOpen = shouldOpen;
+
+        sidebar.classList.toggle("is-open", shouldOpen);
+        drawerBackdrop.classList.toggle("is-open", shouldOpen);
+        document.body.classList.toggle("ai-drawer-open", shouldOpen);
+        drawerToggle.setAttribute("aria-expanded", String(shouldOpen));
+
+        if (mobileDrawerQuery.matches) {
+            if (shouldOpen) {
+                sidebar.removeAttribute("aria-hidden");
+                sidebar.setAttribute("role", "dialog");
+                sidebar.setAttribute("aria-modal", "true");
+                sidebar.inert = false;
+            } else {
+                sidebar.setAttribute("aria-hidden", "true");
+                sidebar.removeAttribute("role");
+                sidebar.removeAttribute("aria-modal");
+                sidebar.inert = true;
+            }
+        } else {
+            sidebar.removeAttribute("aria-hidden");
+            sidebar.removeAttribute("role");
+            sidebar.removeAttribute("aria-modal");
+            sidebar.inert = false;
+        }
+
+        if (shouldOpen && focus) {
+            drawerClose?.focus();
+        } else if (!shouldOpen && returnFocus) {
+            const candidate = state.drawerReturnFocus;
+            const target =
+                candidate
+                && candidate.isConnected
+                && candidate !== document.body
+                && !sidebar.contains(candidate)
+                    ? candidate
+                    : drawerToggle;
+            state.drawerReturnFocus = null;
+            target?.focus?.();
+        } else if (!shouldOpen) {
+            state.drawerReturnFocus = null;
+        }
+    }
+
+    function handleDrawerKeydown(event) {
+        if (!state.drawerOpen || !sidebar || document.querySelector("dialog[open]")) {
+            return;
+        }
+
+        if (event.key === "Escape") {
+            event.preventDefault();
+            setDrawerState(false, { returnFocus: true });
+            return;
+        }
+
+        if (event.key !== "Tab") {
+            return;
+        }
+
+        const focusable = Array.from(sidebar.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+            (element) => element.getClientRects().length > 0,
+        );
+
+        if (!focusable.length) {
+            return;
+        }
+
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (event.shiftKey) {
+            if (document.activeElement === first || !sidebar.contains(document.activeElement)) {
+                event.preventDefault();
+                last.focus();
+            }
+        } else if (document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+
+    function syncInputPlaceholder() {
+        input.placeholder = mobileDrawerQuery.matches
+            ? MOBILE_PLACEHOLDER
+            : DESKTOP_PLACEHOLDER;
+    }
+
+    function handleMobileDrawerChange() {
+        setDrawerState(false);
+        syncInputPlaceholder();
+    }
 
     function autoResize() {
         input.style.height = "auto";
@@ -556,6 +710,11 @@ export default async function renderAI(root, ctx, route) {
         }
     }
 
+    const startNewChat = () => {
+        setDrawerState(false);
+        ctx.navigate("#/ai");
+    };
+
     composer.onsubmit = (event) => {
         event.preventDefault();
         sendMessage();
@@ -570,9 +729,10 @@ export default async function renderAI(root, ctx, route) {
 
     input.addEventListener("input", autoResize);
 
-    newChatButton.onclick = () => {
-        ctx.navigate("#/ai");
-    };
+    newChatButton.onclick = startNewChat;
+    if (newChatMobileButton) {
+        newChatMobileButton.onclick = startNewChat;
+    }
 
     listElement.onclick = (event) => {
         const deleteButton = event.target.closest("[data-delete]");
@@ -580,7 +740,38 @@ export default async function renderAI(root, ctx, route) {
         if (deleteButton) {
             event.preventDefault();
             deleteConversation(Number(deleteButton.dataset.delete));
+            return;
         }
+
+        if (event.target.closest(".conversation-open") && state.drawerOpen) {
+            setDrawerState(false, { returnFocus: true });
+        }
+    };
+
+    drawerToggle?.addEventListener("click", () => setDrawerState(true, { focus: true }));
+    drawerClose?.addEventListener("click", () => setDrawerState(false, { returnFocus: true }));
+    drawerBackdrop?.addEventListener("click", () => setDrawerState(false, { returnFocus: true }));
+    document.addEventListener("keydown", handleDrawerKeydown);
+
+    if (typeof mobileDrawerQuery.addEventListener === "function") {
+        mobileDrawerQuery.addEventListener("change", handleMobileDrawerChange);
+    } else {
+        mobileDrawerQuery.addListener(handleMobileDrawerChange);
+    }
+
+    setDrawerState(false);
+    syncInputPlaceholder();
+
+    const cleanup = () => {
+        document.removeEventListener("keydown", handleDrawerKeydown);
+
+        if (typeof mobileDrawerQuery.removeEventListener === "function") {
+            mobileDrawerQuery.removeEventListener("change", handleMobileDrawerChange);
+        } else {
+            mobileDrawerQuery.removeListener(handleMobileDrawerChange);
+        }
+
+        document.body.classList.remove("ai-drawer-open");
     };
 
     chatArea.onclick = (event) => {
@@ -602,7 +793,7 @@ export default async function renderAI(root, ctx, route) {
         });
         input.disabled = true;
         sendButton.disabled = true;
-        return;
+        return cleanup;
     }
 
     try {
@@ -626,4 +817,6 @@ export default async function renderAI(root, ctx, route) {
     } else if (!input.disabled) {
         input.focus();
     }
+
+    return cleanup;
 }
