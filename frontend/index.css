@@ -254,6 +254,28 @@ img {
     min-height: 100dvh;
 }
 
+body.nav-open {
+    overflow: hidden;
+}
+
+.nav-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+    visibility: hidden;
+    background: rgba(8, 15, 12, 0.56);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.24s ease, visibility 0s linear 0.24s;
+}
+
+.nav-backdrop.is-open {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity 0.24s ease, visibility 0s;
+}
+
 
 /* --------------------------------------------------------------------------
    4. Sidebar
@@ -270,6 +292,10 @@ img {
     background: var(--sidebar-bg);
     border-right: 1px solid var(--line);
     overflow-y: auto;
+}
+
+.sidebar-close {
+    display: none;
 }
 
 .brand {
@@ -442,6 +468,50 @@ img {
     display: flex;
     align-items: center;
     gap: 10px;
+}
+
+.topbar .menu-toggle,
+.mobile-brand {
+    display: none;
+}
+
+.text-size-control {
+    display: flex;
+    align-items: center;
+}
+
+.drawer-settings {
+    display: none;
+}
+
+.mobile-brand {
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--ink);
+    text-decoration: none;
+}
+
+.mobile-brand:hover {
+    text-decoration: none;
+}
+
+.mobile-brand img {
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    object-fit: cover;
+}
+
+.mobile-brand span {
+    overflow: hidden;
+    font-family: var(--font-serif);
+    font-size: 1.2rem;
+    font-weight: 600;
+    line-height: 1.1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .pill-select {
@@ -1437,9 +1507,9 @@ html:not(.has-js) #boot-loading {
 
 .ai-layout {
     display: grid;
-    grid-template-columns: 288px minmax(0, 1fr);
-    gap: 22px;
-    align-items: start;
+    grid-template-columns: minmax(260px, 28%) minmax(0, 1fr);
+    gap: clamp(18px, 2vw, 26px);
+    align-items: stretch;
 }
 
 .ai-sidebar {
@@ -1464,8 +1534,10 @@ html:not(.has-js) #boot-loading {
 
 .conversation-list {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 4px;
+    min-height: 0;
     overflow-y: auto;
 }
 
@@ -1861,6 +1933,66 @@ html:not(.has-js) #boot-loading {
     background: var(--surface);
     color: var(--muted);
     font-size: 0.68rem;
+}
+
+/*
+ * The AI page is the one view that should read like an application: it uses
+ * the full width beside the desktop sidebar and fits inside the viewport so
+ * the conversation itself scrolls, not the page.
+ */
+@media (min-width: 981px) {
+    body[data-view="ai"] .main-content {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        max-width: 1800px;
+        height: 100vh;
+        height: 100dvh;
+        padding: clamp(20px, 2.2vh, 30px) clamp(24px, 3vw, 56px)
+                 clamp(20px, 2.6vh, 34px);
+        overflow: hidden;
+    }
+
+    body[data-view="ai"] .topbar {
+        flex: 0 0 auto;
+        padding-bottom: 18px;
+        margin-bottom: clamp(18px, 2.4vh, 28px);
+    }
+
+    body[data-view="ai"] .view {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        min-height: 0;
+    }
+
+    body[data-view="ai"] .view-head {
+        flex: 0 0 auto;
+        margin-bottom: clamp(16px, 2.2vh, 24px);
+    }
+
+    body[data-view="ai"] .view-head h1 {
+        margin: 8px 0 6px;
+        font-size: clamp(1.9rem, 2.7vw, 2.55rem);
+    }
+
+    body[data-view="ai"] .ai-layout {
+        flex: 1;
+        min-height: 0;
+    }
+
+    body[data-view="ai"] .ai-sidebar {
+        position: static;
+        height: 100%;
+        max-height: 100%;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    body[data-view="ai"] .ai-panel {
+        height: 100%;
+        min-height: 0;
+    }
 }
 
 
@@ -2300,18 +2432,144 @@ html:not(.has-js) #boot-loading {
    -------------------------------------------------------------------------- */
 
 @media (max-width: 1180px) {
-    .ai-layout {
-        grid-template-columns: 250px minmax(0, 1fr);
+    .app-shell {
+        display: block;
     }
-}
 
-@media (max-width: 1100px) {
+    .sidebar {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 1000;
+        width: min(84vw, 320px);
+        height: 100vh;
+        height: 100dvh;
+        padding: 22px 18px 20px;
+        border-right: 1px solid var(--line);
+        border-bottom: 0;
+        box-shadow: var(--shadow-pop);
+        overflow-y: auto;
+        visibility: hidden;
+        transform: translateX(-100%);
+        transition: transform 0.26s ease, visibility 0s linear 0.26s;
+    }
+
+    .sidebar.is-open {
+        visibility: visible;
+        transform: translateX(0);
+        transition: transform 0.26s ease, visibility 0s;
+    }
+
+    .sidebar-close {
+        position: absolute;
+        top: 16px;
+        right: 14px;
+        z-index: 1;
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        border: 1px solid var(--line);
+        border-radius: 50%;
+        background: var(--bg-soft);
+        color: var(--text);
+        font-size: 0.78rem;
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .sidebar-close:hover {
+        background: var(--accent-soft);
+        color: var(--accent);
+    }
+
+    .sidebar .brand {
+        padding-right: 42px;
+    }
+
+    .sidebar-nav {
+        flex-direction: column;
+        gap: 2px;
+        margin: 0;
+        padding: 0;
+        overflow: visible;
+    }
+
+    .nav-link {
+        gap: 12px;
+        padding: 10px 12px;
+        white-space: normal;
+    }
+
+    .drawer-settings {
+        display: block;
+        margin-top: 22px;
+        padding: 18px 12px 0;
+        border-top: 1px solid var(--line);
+    }
+
+    .drawer-settings[hidden] {
+        display: none;
+    }
+
+    .drawer-settings-heading {
+        display: block;
+        color: var(--muted);
+        font-size: 0.68rem;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+    }
+
+    .drawer-setting-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 12px;
+        color: var(--text);
+        font-size: 0.9rem;
+    }
+
+    .drawer-text-size {
+        flex-shrink: 0;
+    }
+
+    .mobile-brand {
+        display: inline-flex;
+    }
+
+    .topbar .menu-toggle {
+        display: inline-grid;
+    }
+
+    .topbar {
+        gap: 12px;
+        padding-bottom: 16px;
+        margin-bottom: 26px;
+    }
+
+    .topbar-heading {
+        display: none;
+    }
+
+    .topbar-actions {
+        gap: 8px;
+        margin-left: auto;
+    }
+
     .main-content {
-        padding: 24px 36px 40px;
+        width: 100%;
+        max-width: none;
+        padding: 20px clamp(18px, 3.2vw, 36px) 40px;
     }
 
     .welcome-banner {
         padding: 44px 40px;
+        margin-bottom: 44px;
+    }
+
+    .study-section {
+        margin-bottom: 44px;
     }
 }
 
@@ -2322,10 +2580,13 @@ html:not(.has-js) #boot-loading {
 
     .ai-sidebar {
         position: static;
+        height: auto;
         max-height: none;
+        overflow: visible;
     }
 
     .conversation-list {
+        flex: 0 1 auto;
         max-height: 230px;
     }
 
@@ -2340,79 +2601,7 @@ html:not(.has-js) #boot-loading {
     }
 }
 
-/* Tablet and below: the sidebar becomes a slim bar across the top */
-@media (max-width: 860px) {
-    .app-shell {
-        display: block;
-    }
-
-    .sidebar {
-        z-index: 10;
-        height: auto;
-        padding: 12px 16px 8px;
-        border-right: 0;
-        border-bottom: 1px solid var(--line);
-        overflow: visible;
-    }
-
-    .sidebar-divider,
-    .nav-heading,
-    .sidebar-footer {
-        display: none;
-    }
-
-    .sidebar-nav {
-        flex-direction: row;
-        gap: 4px;
-        margin: 10px -16px 0;
-        padding: 0 16px 6px;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
-
-    .sidebar-nav::-webkit-scrollbar {
-        display: none;
-    }
-
-    .nav-link {
-        flex-shrink: 0;
-        gap: 8px;
-        padding: 8px 12px;
-        white-space: nowrap;
-    }
-
-    .main-content {
-        padding: 20px 24px 36px;
-    }
-
-    .topbar {
-        margin-bottom: 36px;
-    }
-
-    .welcome-banner {
-        margin-bottom: 44px;
-    }
-
-    .study-section {
-        margin-bottom: 44px;
-    }
-}
-
 @media (max-width: 700px) {
-    .topbar {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-
-    .topbar-actions {
-        width: 100%;
-        justify-content: space-between;
-    }
-
-    .guest-status {
-        margin-left: auto;
-    }
-
     .continue-card {
         flex-wrap: wrap;
     }
@@ -2423,6 +2612,49 @@ html:not(.has-js) #boot-loading {
 }
 
 @media (max-width: 640px) {
+    .main-content {
+        padding: 16px 16px 32px;
+    }
+
+    .topbar {
+        padding-bottom: 14px;
+        margin-bottom: 22px;
+    }
+
+    .toast {
+        top: 78px;
+    }
+
+    .ai-layout {
+        gap: 14px;
+    }
+
+    .ai-sidebar {
+        padding: 14px;
+    }
+
+    .ai-panel {
+        min-height: 480px;
+    }
+
+    .chat-area {
+        max-height: 58vh;
+        padding: 18px 14px;
+    }
+
+    .chat-head {
+        padding: 14px;
+    }
+
+    .composer {
+        gap: 8px;
+        padding: 12px 14px;
+    }
+
+    .composer-hint {
+        padding: 0 14px 10px;
+    }
+
     .welcome-banner {
         grid-template-columns: 1fr;
         padding: 36px 26px;
@@ -2562,6 +2794,59 @@ html:not(.has-js) #boot-loading {
 
     .dialog-spacer {
         display: none;
+    }
+}
+
+
+@media (max-width: 420px) {
+    .topbar {
+        gap: 8px;
+    }
+
+    .mobile-brand {
+        gap: 6px;
+    }
+
+    .mobile-brand img {
+        width: 26px;
+        height: 26px;
+    }
+
+    .mobile-brand span {
+        font-size: 1.05rem;
+    }
+
+    .topbar .icon-button {
+        width: 36px;
+        height: 36px;
+    }
+
+    .guest-status {
+        gap: 7px;
+        padding: 6px 9px;
+        font-size: 0.76rem;
+    }
+
+    .status-dot {
+        width: 7px;
+        height: 7px;
+    }
+
+    .view-head h1 {
+        font-size: 1.9rem;
+    }
+
+    .chat-empty h2 {
+        font-size: 1.55rem;
+    }
+
+    .suggestion-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .chat-retry-notice {
+        align-items: flex-start;
+        flex-direction: column;
     }
 }
 

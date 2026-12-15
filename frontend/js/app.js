@@ -42,11 +42,14 @@ const TITLES = {
 
 const root = document.documentElement;
 const view = document.getElementById("view");
+const mobileNavQuery = window.matchMedia("(max-width: 1180px)");
 
 let routeToken = 0;
 let currentCleanup = null;
 let currentController = null;
 let sessionReady = false;
+let navOpen = false;
+let navReturnFocus = null;
 
 /* -------------------------------------------------------------------------
  * Routing
@@ -122,6 +125,7 @@ async function renderRoute() {
     const { signal } = currentController;
 
     const route = parseRoute();
+    document.body.dataset.view = route.name;
     updateNavigation(route);
     document.title = documentTitle(route);
 
@@ -168,6 +172,165 @@ async function renderRoute() {
 /* -------------------------------------------------------------------------
  * Shell controls
  * ---------------------------------------------------------------------- */
+
+const FOCUSABLE_SELECTOR = [
+    "a[href]",
+    "button:not([disabled])",
+    "select:not([disabled])",
+    "input:not([disabled])",
+    "textarea:not([disabled])",
+    '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
+function setNavState(open, { focus = false, returnFocus = false } = {}) {
+    const sidebar = document.getElementById("sidebar");
+    const backdrop = document.getElementById("nav-backdrop");
+    const toggle = document.getElementById("menu-toggle");
+    const closeButton = document.getElementById("nav-close");
+
+    if (!sidebar || !backdrop || !toggle) {
+        return;
+    }
+
+    const shouldOpen = mobileNavQuery.matches && Boolean(open);
+
+    if (shouldOpen && !navOpen) {
+        navReturnFocus = document.activeElement;
+    }
+
+    navOpen = shouldOpen;
+
+    sidebar.classList.toggle("is-open", shouldOpen);
+    backdrop.classList.toggle("is-open", shouldOpen);
+    document.body.classList.toggle("nav-open", shouldOpen);
+    toggle.setAttribute("aria-expanded", String(shouldOpen));
+
+    if (mobileNavQuery.matches) {
+        if (shouldOpen) {
+            sidebar.removeAttribute("aria-hidden");
+            sidebar.setAttribute("role", "dialog");
+            sidebar.setAttribute("aria-modal", "true");
+            sidebar.inert = false;
+        } else {
+            sidebar.setAttribute("aria-hidden", "true");
+            sidebar.removeAttribute("role");
+            sidebar.removeAttribute("aria-modal");
+            sidebar.inert = true;
+        }
+    } else {
+        sidebar.removeAttribute("aria-hidden");
+        sidebar.removeAttribute("role");
+        sidebar.removeAttribute("aria-modal");
+        sidebar.inert = false;
+    }
+
+    if (shouldOpen && focus) {
+        closeButton?.focus();
+    } else if (!shouldOpen && returnFocus) {
+        const candidate = navReturnFocus;
+        const target =
+            candidate
+            && candidate.isConnected
+            && candidate !== document.body
+            && !sidebar.contains(candidate)
+                ? candidate
+                : toggle;
+        navReturnFocus = null;
+        target?.focus?.();
+    }
+}
+
+function handleNavKeydown(event) {
+    if (!navOpen) {
+        return;
+    }
+
+    if (event.key === "Escape") {
+        event.preventDefault();
+        setNavState(false, { returnFocus: true });
+        return;
+    }
+
+    if (event.key !== "Tab") {
+        return;
+    }
+
+    const sidebar = document.getElementById("sidebar");
+    const focusable = sidebar
+        ? Array.from(sidebar.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+            (element) => element.getClientRects().length > 0,
+        )
+        : [];
+
+    if (!focusable.length) {
+        return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    if (event.shiftKey) {
+        if (document.activeElement === first || !sidebar.contains(document.activeElement)) {
+            event.preventDefault();
+            last.focus();
+        }
+    } else if (document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+    }
+}
+
+function syncResponsiveChrome() {
+    const control = document.querySelector("[data-text-size-control]");
+    const slot = document.querySelector("[data-text-size-slot]");
+    const drawerSettings = document.querySelector("[data-drawer-settings]");
+    const actions = document.querySelector(".topbar-actions");
+
+    if (control && slot && drawerSettings && actions) {
+        if (mobileNavQuery.matches) {
+            slot.appendChild(control);
+            drawerSettings.hidden = false;
+        } else {
+            actions.prepend(control);
+            drawerSettings.hidden = true;
+        }
+    }
+
+    setNavState(mobileNavQuery.matches ? navOpen : false);
+}
+
+function bindNavigationDrawer() {
+    const toggle = document.getElementById("menu-toggle");
+    const closeButton = document.getElementById("nav-close");
+    const backdrop = document.getElementById("nav-backdrop");
+    const sidebar = document.getElementById("sidebar");
+
+    toggle?.addEventListener("click", () => {
+        setNavState(!navOpen, { focus: !navOpen });
+    });
+
+    closeButton?.addEventListener("click", () => {
+        setNavState(false, { returnFocus: true });
+    });
+
+    backdrop?.addEventListener("click", () => {
+        setNavState(false, { returnFocus: true });
+    });
+
+    sidebar?.addEventListener("click", (event) => {
+        if (navOpen && event.target.closest("a[href]")) {
+            setNavState(false, { returnFocus: true });
+        }
+    });
+
+    document.addEventListener("keydown", handleNavKeydown);
+
+    if (typeof mobileNavQuery.addEventListener === "function") {
+        mobileNavQuery.addEventListener("change", syncResponsiveChrome);
+    } else {
+        mobileNavQuery.addListener(syncResponsiveChrome);
+    }
+}
 
 function syncShellControls() {
     const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -265,6 +428,9 @@ async function setFontSize(size) {
 }
 
 function bindShell() {
+    syncResponsiveChrome();
+    bindNavigationDrawer();
+
     document.getElementById("theme-toggle")?.addEventListener("click", () => {
         const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
         setTheme(current === "dark" ? "light" : "dark");
@@ -308,7 +474,10 @@ function bindShell() {
         });
     });
 
-    window.addEventListener("hashchange", renderRoute);
+    window.addEventListener("hashchange", () => {
+        setNavState(false);
+        renderRoute();
+    });
 }
 
 /* -------------------------------------------------------------------------

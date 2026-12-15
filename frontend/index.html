@@ -30,8 +30,15 @@
 
     <div class="app-shell">
 
-        <!-- SIDEBAR -->
-        <aside class="sidebar" id="sidebar">
+        <!-- SIDEBAR / MOBILE NAVIGATION DRAWER -->
+        <aside class="sidebar" id="sidebar" aria-label="Sheep's navigation">
+            <button
+                class="sidebar-close"
+                id="nav-close"
+                type="button"
+                aria-label="Close navigation"
+            >✕</button>
+
             <a href="#/home" class="brand">
                 <div class="brand-logo">
                     <img src="/images/logo.webp" alt="" width="40" height="40">
@@ -84,6 +91,14 @@
                 </a>
             </nav>
 
+            <div class="drawer-settings" data-drawer-settings hidden>
+                <span class="drawer-settings-heading">READING</span>
+                <div class="drawer-setting-row">
+                    <span>Text size</span>
+                    <div class="drawer-text-size" data-text-size-slot></div>
+                </div>
+            </div>
+
             <div class="sidebar-footer">
                 <p>Sheep's · A companion for your walk in faith.</p>
             </div>
@@ -95,18 +110,41 @@
 
             <!-- TOPBAR -->
             <header class="topbar">
+                <button
+                    id="menu-toggle"
+                    class="icon-button menu-toggle"
+                    type="button"
+                    aria-label="Open navigation"
+                    aria-controls="sidebar"
+                    aria-expanded="false"
+                >
+                    <span aria-hidden="true">☰</span>
+                </button>
+
+                <a class="mobile-brand" href="#/home" aria-label="Sheep's home">
+                    <img src="/images/logo.webp" alt="" width="30" height="30">
+                    <span>Sheep's</span>
+                </a>
+
                 <div class="topbar-heading">
                     <span class="eyebrow">YOUR PERSONAL BIBLE COMPANION</span>
                     <p>Read. Reflect. Grow.</p>
                 </div>
 
                 <div class="topbar-actions">
-                    <label class="visually-hidden" for="font-size">Reading text size</label>
-                    <select id="font-size" class="pill-select" title="Reading text size">
-                        <option value="small">S</option>
-                        <option value="medium">M</option>
-                        <option value="large">L</option>
-                    </select>
+                    <div class="text-size-control" data-text-size-control>
+                        <label class="visually-hidden" for="font-size">Reading text size</label>
+                        <select id="font-size" class="pill-select" title="Reading text size">
+                            <option value="small">S</option>
+                            <option value="medium">M</option>
+                            <option value="large">L</option>
+                        </select>
+                    </div>
+
+                    <span class="guest-status" title="Your library is saved to an anonymous session in this browser.">
+                        <span class="status-dot" id="status-dot"></span>
+                        <span id="guest-status-text">Guest</span>
+                    </span>
 
                     <button
                         id="theme-toggle"
@@ -117,11 +155,6 @@
                     >
                         <span id="theme-icon" aria-hidden="true">☾</span>
                     </button>
-
-                    <span class="guest-status" title="Your library is saved to an anonymous session in this browser.">
-                        <span class="status-dot" id="status-dot"></span>
-                        <span id="guest-status-text">Guest</span>
-                    </span>
                 </div>
             </header>
 
@@ -146,6 +179,12 @@
 
         </main>
     </div>
+
+    <div
+        class="nav-backdrop"
+        id="nav-backdrop"
+        aria-hidden="true"
+    ></div>
 
 
     <!-- TOAST -->
