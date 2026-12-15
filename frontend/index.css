@@ -1275,6 +1275,490 @@ html:not(.has-js) #boot-loading {
 
 
 /* --------------------------------------------------------------------------
+   8b. Daily Devotional (homepage summary + full devotional view)
+   -------------------------------------------------------------------------- */
+
+.devotional-section {
+    margin-bottom: 56px;
+}
+
+.devotional-home-card {
+    padding: 32px 36px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-soft);
+}
+
+.devotional-home-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 150px;
+    color: var(--muted);
+    font-size: 0.92rem;
+}
+
+.devotional-home-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    margin-bottom: 22px;
+}
+
+.devotional-eyebrow-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.devotional-date-dot {
+    color: var(--line-strong);
+}
+
+.devotional-date-text {
+    color: var(--muted);
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+
+.devotional-home-title h2 {
+    font-size: clamp(1.45rem, 2.5vw, 1.9rem);
+    line-height: 1.2;
+}
+
+.devotional-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-soft);
+}
+
+.devotional-tab {
+    min-height: 36px;
+    padding: 9px 16px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.devotional-tab:hover {
+    color: var(--ink);
+}
+
+.devotional-tab.is-active {
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+.devotional-period-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.devotional-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 22px;
+    padding: 14px 18px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: var(--sand-bg);
+    color: var(--sand-ink);
+    font-size: 0.88rem;
+    line-height: 1.55;
+}
+
+.devotional-notice.is-compact {
+    margin-bottom: 18px;
+    padding: 12px 16px;
+}
+
+.devotional-notice-icon {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--sand-ink);
+    color: var(--surface);
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.devotional-home-verse {
+    margin-bottom: 20px;
+    padding: 20px 24px;
+    border-left: 4px solid var(--accent);
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    background: var(--accent-soft);
+}
+
+.devotional-home-verse-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.devotional-period-tag {
+    color: var(--accent);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.devotional-home-quote {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-size: clamp(1.08rem, 2vw, 1.24rem);
+    font-style: italic;
+    line-height: 1.65;
+    color: var(--ink);
+}
+
+.devotional-home-summary {
+    max-width: 68ch;
+    margin-bottom: 24px;
+    color: var(--text);
+    font-size: var(--reading-size);
+    line-height: 1.72;
+}
+
+.devotional-home-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+}
+
+.devotional-home-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    flex-wrap: wrap;
+}
+
+.devotional-meta-summary {
+    color: var(--muted);
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+
+.devotional-attribution-compact {
+    color: var(--muted);
+    font-size: 0.78rem;
+    line-height: 1.55;
+}
+
+.devotional-attribution-compact a {
+    font-weight: 500;
+}
+
+.devotional-fallback-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+    padding: 28px 32px;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+}
+
+.devotional-fallback-copy {
+    max-width: 56ch;
+}
+
+.devotional-fallback-copy h3 {
+    margin: 8px 0 6px;
+    font-size: 1.4rem;
+}
+
+.devotional-fallback-copy p {
+    color: var(--muted);
+    font-size: 0.94rem;
+    line-height: 1.65;
+}
+
+/* Full devotional view */
+.devotional-page {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+}
+
+.devotional-page-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+}
+
+.devotional-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 14px;
+    color: var(--muted);
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.devotional-back-link:hover {
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.devotional-page-title .eyebrow {
+    display: block;
+}
+
+.devotional-page-title h1 {
+    margin: 10px 0 8px;
+    font-size: clamp(2rem, 4vw, 2.9rem);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+}
+
+.devotional-date-line {
+    color: var(--muted);
+    font-size: 0.96rem;
+}
+
+.devotional-card {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-soft);
+    overflow: hidden;
+}
+
+.devotional-hero-verse {
+    padding: 36px 40px;
+    background: var(--banner-bg);
+    color: var(--banner-text);
+}
+
+.devotional-hero-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+
+.devotional-hero-eyebrow {
+    color: var(--banner-accent);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+}
+
+.devotional-hero-ref {
+    padding: 4px 12px;
+    border: 1px solid var(--banner-line);
+    border-radius: 999px;
+    color: var(--banner-ink);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.devotional-hero-quote {
+    margin: 0;
+    max-width: 58ch;
+    color: var(--banner-ink);
+    font-family: var(--font-serif);
+    font-size: clamp(1.3rem, 2.4vw, 1.65rem);
+    font-style: italic;
+    line-height: 1.55;
+}
+
+.devotional-reflection-body {
+    padding: 32px 40px 36px;
+}
+
+.devotional-reflection-body h2 {
+    margin: 8px 0 14px;
+    font-size: clamp(1.5rem, 2.6vw, 1.9rem);
+    line-height: 1.2;
+}
+
+.devotional-prose {
+    max-width: 68ch;
+    color: var(--text);
+    font-size: var(--reading-size);
+    line-height: 1.8;
+}
+
+.devotional-passages-card,
+.devotional-questions-card,
+.devotional-license-card {
+    padding: 32px 36px;
+}
+
+.devotional-card-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px 24px;
+    flex-wrap: wrap;
+    margin-bottom: 24px;
+}
+
+.devotional-card-head h2 {
+    margin-top: 6px;
+    font-size: clamp(1.4rem, 2.4vw, 1.75rem);
+    line-height: 1.2;
+}
+
+.devotional-count-pill {
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-soft);
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.devotional-verse-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.devotional-verse-item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 18px 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--bg-soft);
+}
+
+.devotional-verse-text {
+    color: var(--ink);
+    font-family: var(--font-serif);
+    font-size: var(--reading-size);
+    line-height: 1.72;
+}
+
+.devotional-question-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.devotional-question-item {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 20px 22px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--bg-soft);
+}
+
+.devotional-question-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.devotional-question-num {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.74rem;
+    font-weight: 700;
+}
+
+.devotional-question-item h3 {
+    font-size: 1.15rem;
+    line-height: 1.2;
+}
+
+.devotional-question-item p {
+    color: var(--text);
+    font-size: 0.95rem;
+    line-height: 1.65;
+}
+
+.devotional-license-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+}
+
+.devotional-license-head h2 {
+    margin-top: 6px;
+    font-size: 1.45rem;
+}
+
+.devotional-license-links {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.devotional-license-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    color: var(--text);
+    font-size: 0.9rem;
+    line-height: 1.65;
+}
+
+.devotional-license-meta {
+    color: var(--muted);
+    font-size: 0.84rem;
+}
+
+
+/* --------------------------------------------------------------------------
    9. Bible reader
    -------------------------------------------------------------------------- */
 
@@ -2941,6 +3425,10 @@ html:not(.has-js) #boot-loading {
     .continue-card > .button {
         margin-left: 0;
     }
+
+    .devotional-question-grid {
+        grid-template-columns: 1fr;
+    }
 }
 
 @media (max-width: 640px) {
@@ -2964,6 +3452,32 @@ html:not(.has-js) #boot-loading {
 
     .welcome-art {
         display: none;
+    }
+
+    .devotional-home-card {
+        padding: 24px 20px;
+    }
+
+    .devotional-home-verse {
+        padding: 16px 18px;
+    }
+
+    .devotional-hero-verse {
+        padding: 26px 22px;
+    }
+
+    .devotional-reflection-body {
+        padding: 24px 22px 26px;
+    }
+
+    .devotional-passages-card,
+    .devotional-questions-card,
+    .devotional-license-card {
+        padding: 24px 20px;
+    }
+
+    .devotional-fallback-card {
+        padding: 22px 20px;
     }
 
     .section-heading {

@@ -8,9 +8,13 @@ export const DEFAULT_TRANSLATION = "eng_kjv";
 const TRANSLATIONS_STORAGE_KEY = "sheeps.translations.v1";
 const TRANSLATION_SELECTION_KEY = "sheeps.translation.v1";
 const BOOKS_STORAGE_PREFIX = "sheeps.books.v2.";
+const DEVOTIONAL_STORAGE_KEY = "sheeps.devotional.v1";
 const CHAPTER_TTL_MS = 10 * 60 * 1000;
+const DEVOTIONAL_CLIENT_TTL_MS = 5 * 60 * 1000;
 
 let translationsPromise = null;
+let devotionalCache = null;
+let devotionalPromise = null;
 const booksPromises = new Map();
 const chapterCache = new Map();
 
@@ -212,6 +216,87 @@ export async function getChapter(
 
 export function clearChapterCache() {
     chapterCache.clear();
+}
+
+function localIsoDate() {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+}
+
+function isFreshDevotionalCache(entry) {
+    if (!entry || !entry.data?.devotional?.periods?.length) {
+        return false;
+    }
+
+    if (entry.localDate !== localIsoDate()) {
+        return false;
+    }
+
+    return Date.now() - entry.at < DEVOTIONAL_CLIENT_TTL_MS;
+}
+
+export function getTodayDevotional({ force = false, signal } = {}) {
+    if (!force && isFreshDevotionalCache(devotionalCache)) {
+        return Promise.resolve(devotionalCache.data);
+    }
+
+    if (!force) {
+        try {
+            const stored = JSON.parse(
+                sessionStorage.getItem(DEVOTIONAL_STORAGE_KEY) || "null",
+            );
+
+            if (isFreshDevotionalCache(stored)) {
+                devotionalCache = stored;
+                return Promise.resolve(stored.data);
+            }
+        } catch (error) {
+            /* Ignore unreadable session storage and fetch fresh data. */
+        }
+    }
+
+    if (!force && devotionalPromise) {
+        return devotionalPromise;
+    }
+
+    const requestPromise = (async () => {
+        const data = await api.get("/api/devotional/today", { signal });
+        const entry = {
+            at: Date.now(),
+            localDate: localIsoDate(),
+            data,
+        };
+        devotionalCache = entry;
+
+        try {
+            sessionStorage.setItem(DEVOTIONAL_STORAGE_KEY, JSON.stringify(entry));
+        } catch (error) {
+            /* Storage is optional. */
+        }
+
+        return data;
+    })().finally(() => {
+        if (devotionalPromise === requestPromise) {
+            devotionalPromise = null;
+        }
+    });
+
+    devotionalPromise = requestPromise;
+    return requestPromise;
+}
+
+export function clearDevotionalCache() {
+    devotionalCache = null;
+    devotionalPromise = null;
+
+    try {
+        sessionStorage.removeItem(DEVOTIONAL_STORAGE_KEY);
+    } catch (error) {
+        /* Storage is optional. */
+    }
 }
 
 function itemText(item) {

@@ -154,6 +154,19 @@ AI_MAX_OUTPUT_TOKENS = _env_int(
 
 
 # ---------------------------------------------------------------------------
+# Daily devotional (Christ Himself API — non-AI)
+# ---------------------------------------------------------------------------
+
+DEVOTIONAL_API_URL = _env(
+    "DEVOTIONAL_API_URL", "https://christhimself.com/api/v1/today"
+)
+DEVOTIONAL_TIMEZONE = _env("DEVOTIONAL_TIMEZONE", "UTC")
+DEVOTIONAL_REQUEST_TIMEOUT_SECONDS = _env_int(
+    "DEVOTIONAL_REQUEST_TIMEOUT_SECONDS", 15, minimum=1
+)
+
+
+# ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
 
@@ -272,6 +285,9 @@ RATE_LIMIT_AI_MESSAGE_PER_MIN = _env_int(
     "RATE_LIMIT_AI_MESSAGE_PER_MIN", 20, minimum=1
 )
 RATE_LIMIT_BIBLE_PER_MIN = _env_int("RATE_LIMIT_BIBLE_PER_MIN", 60, minimum=1)
+RATE_LIMIT_DEVOTIONAL_PER_MIN = _env_int(
+    "RATE_LIMIT_DEVOTIONAL_PER_MIN", 120, minimum=1
+)
 RATE_LIMIT_READ_PER_MIN = _env_int("RATE_LIMIT_READ_PER_MIN", 300, minimum=1)
 RATE_LIMIT_WRITE_PER_MIN = _env_int("RATE_LIMIT_WRITE_PER_MIN", 120, minimum=1)
 RATE_LIMIT_HEALTH_PER_MIN = _env_int("RATE_LIMIT_HEALTH_PER_MIN", 60, minimum=1)

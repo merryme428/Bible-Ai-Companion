@@ -34,6 +34,7 @@ from backend.notes import router as notes_router
 from backend.reading_history import router as reading_history_router
 from backend.guest_preferences import router as preferences_router
 from backend.ai_assistant import router as ai_assistant_router
+from backend.devotional import router as devotional_router
 
 
 
@@ -139,6 +140,7 @@ app.include_router(notes_router)
 app.include_router(reading_history_router)
 app.include_router(preferences_router)
 app.include_router(ai_assistant_router)
+app.include_router(devotional_router)
 
 
 

@@ -15,6 +15,7 @@ import {
 import { errorView, loadingView, toast } from "./ui.js";
 
 import renderHome from "./views/home.js";
+import renderDevotional from "./views/devotional.js";
 import renderReader from "./views/reader.js";
 import renderAI from "./views/ai.js";
 import {
@@ -26,6 +27,7 @@ import {
 
 const VIEWS = {
     home: renderHome,
+    devotional: renderDevotional,
     read: renderReader,
     ai: renderAI,
     bookmarks: renderBookmarks,
@@ -36,6 +38,7 @@ const VIEWS = {
 
 const TITLES = {
     home: "Sheep's | Bible Study Companion",
+    devotional: "Daily Devotional | Sheep's",
     read: "Read Bible | Sheep's",
     ai: "Companion | Sheep's",
     bookmarks: "Bookmarks | Sheep's",

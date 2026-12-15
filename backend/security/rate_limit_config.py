@@ -48,6 +48,17 @@ bible_request_limit = build_rate_limiter(
 
 
 # ==========================================
+# DAILY DEVOTIONAL
+# ==========================================
+
+devotional_read_limit = build_rate_limiter(
+    "devotional_read",
+    settings.RATE_LIMIT_DEVOTIONAL_PER_MIN,
+    60,
+)
+
+
+# ==========================================
 # READ ENDPOINTS
 # ==========================================
 

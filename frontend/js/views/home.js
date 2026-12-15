@@ -1,16 +1,26 @@
 import { api } from "../api.js";
 import {
     chapterVerses,
+    clearDevotionalCache,
     DEFAULT_TRANSLATION,
     findVerse,
     getBooks,
     getChapter,
     getSelectedTranslation,
+    getTodayDevotional,
     getTranslations,
     referenceLabel,
     translationLabel,
 } from "../data.js";
 import { escapeHtml, formatRelative } from "../ui.js";
+import {
+    formatDevotionalDate,
+    getPeriodEntry,
+    pickInitialPeriod,
+    renderCompactAttribution,
+    renderDevotionalUnavailableCard,
+    renderPeriodTabs,
+} from "./devotional.js";
 
 export default async function renderHome(root, ctx) {
     root.innerHTML = `
@@ -68,6 +78,13 @@ export default async function renderHome(root, ctx) {
         </section>
 
         <section class="continue-section" id="home-continue" hidden></section>
+
+        <section class="devotional-section" id="home-devotional" aria-label="Daily Devotional">
+            <div class="devotional-home-card devotional-home-loading" role="status" aria-live="polite">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Loading today's devotional…</span>
+            </div>
+        </section>
 
         <section class="study-section">
             <div class="section-heading">
@@ -155,21 +172,189 @@ export default async function renderHome(root, ctx) {
         </footer>
     `;
 
+    let devotionalPayload = null;
+    let activeDevotionalPeriod = "am";
+
+    function renderHomeDevotionalCard() {
+        const container = document.getElementById("home-devotional");
+        if (!container) {
+            return;
+        }
+
+        if (!devotionalPayload?.devotional?.periods?.length) {
+            container.innerHTML = renderDevotionalUnavailableCard({ compact: true });
+            return;
+        }
+
+        const devotional = devotionalPayload.devotional;
+        const attribution = devotionalPayload.attribution;
+        const meta = devotionalPayload.meta || {};
+        const periods = devotional.periods || [];
+        const entry = getPeriodEntry(devotional, activeDevotionalPeriod);
+
+        if (!entry) {
+            container.innerHTML = renderDevotionalUnavailableCard({ compact: true });
+            return;
+        }
+
+        const formattedDate = formatDevotionalDate(devotional);
+        const periodLabel = entry.label || (entry.period === "pm" ? "Evening" : "Morning");
+        const themeRef = entry.theme?.reference || "";
+        const themeText = entry.theme?.text || "";
+        const summary = entry.summary || "";
+        const versesCount = Array.isArray(entry.verses) ? entry.verses.length : 0;
+        const questionsCount = Array.isArray(entry.questions) ? entry.questions.length : 0;
+
+        const metaPills = [];
+        if (versesCount > 0) {
+            metaPills.push(
+                `${versesCount} supporting ${versesCount === 1 ? "passage" : "passages"}`,
+            );
+        }
+        if (questionsCount > 0) {
+            metaPills.push(
+                `${questionsCount} reflection ${questionsCount === 1 ? "question" : "questions"}`,
+            );
+        }
+
+        const noticeMarkup = meta.is_fallback && meta.fallback_notice
+            ? `
+                <div class="devotional-notice is-compact" role="status">
+                    <span class="devotional-notice-icon" aria-hidden="true">!</span>
+                    <p>${escapeHtml(meta.fallback_notice)}</p>
+                </div>
+            `
+            : "";
+
+        container.innerHTML = `
+            <article class="devotional-home-card">
+                <div class="devotional-home-head">
+                    <div class="devotional-home-title">
+                        <div class="devotional-eyebrow-row">
+                            <span class="eyebrow">DAILY DEVOTIONAL</span>
+                            <span class="devotional-date-dot" aria-hidden="true">·</span>
+                            <span class="devotional-date-text">${escapeHtml(formattedDate)}</span>
+                        </div>
+                        <h2>${escapeHtml(devotional.title || "Christ Himself — A Daily Devotional")}</h2>
+                    </div>
+
+                    <div class="devotional-home-controls">
+                        ${renderPeriodTabs(periods, entry.period)}
+                    </div>
+                </div>
+
+                ${noticeMarkup}
+
+                ${themeRef || themeText ? `
+                    <div class="devotional-home-verse">
+                        <div class="devotional-home-verse-head">
+                            <span class="devotional-period-tag">${escapeHtml(periodLabel)} Reading</span>
+                            ${themeRef ? `<span class="reference-chip">${escapeHtml(themeRef)} · BSB</span>` : ""}
+                        </div>
+                        ${themeText ? `<blockquote class="devotional-home-quote">“${escapeHtml(themeText)}”</blockquote>` : ""}
+                    </div>
+                ` : ""}
+
+                ${summary ? `<p class="devotional-home-summary">${escapeHtml(summary)}</p>` : ""}
+
+                <div class="devotional-home-footer">
+                    <div class="devotional-home-actions">
+                        <a
+                            class="button button-primary"
+                            href="#/devotional?period=${encodeURIComponent(entry.period)}"
+                        >
+                            Read Full Devotional <span aria-hidden="true">→</span>
+                        </a>
+                        ${metaPills.length ? `
+                            <span class="devotional-meta-summary">${escapeHtml(metaPills.join(" · "))}</span>
+                        ` : ""}
+                    </div>
+
+                    ${renderCompactAttribution(attribution)}
+                </div>
+            </article>
+        `;
+    }
+
+    async function retryDevotionalLoad() {
+        const container = document.getElementById("home-devotional");
+        clearDevotionalCache();
+
+        if (container) {
+            container.innerHTML = `
+                <div class="devotional-home-card devotional-home-loading" role="status" aria-live="polite">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Loading today's devotional…</span>
+                </div>
+            `;
+        }
+
+        try {
+            devotionalPayload = await getTodayDevotional({ force: true, signal: ctx.signal });
+            if (!ctx.isCurrent()) {
+                return;
+            }
+            activeDevotionalPeriod = pickInitialPeriod(devotionalPayload.devotional);
+            renderHomeDevotionalCard();
+        } catch (error) {
+            if (!ctx.isCurrent() || ctx.signal?.aborted) {
+                return;
+            }
+            devotionalPayload = null;
+            renderHomeDevotionalCard();
+        }
+    }
+
+    const handleHomeClick = (event) => {
+        const tab = event.target.closest("#home-devotional [data-devotional-period]");
+        if (tab && devotionalPayload) {
+            const nextPeriod = tab.dataset.devotionalPeriod;
+            if (nextPeriod && nextPeriod !== activeDevotionalPeriod) {
+                activeDevotionalPeriod = nextPeriod;
+                renderHomeDevotionalCard();
+            }
+            return;
+        }
+
+        const retry = event.target.closest("#home-devotional [data-devotional-retry]");
+        if (retry) {
+            retryDevotionalLoad();
+        }
+    };
+
+    root.addEventListener("click", handleHomeClick);
+
     const selectedTranslation = getSelectedTranslation();
     const historyPromise = ctx.sessionReady
         ? api.get("/api/reading-history/?limit=1")
         : Promise.resolve(null);
 
-    const [booksResult, historyResult, chapterResult, translationsResult] = await Promise.allSettled([
+    const [
+        booksResult,
+        historyResult,
+        chapterResult,
+        translationsResult,
+        devotionalResult,
+    ] = await Promise.allSettled([
         getBooks(selectedTranslation),
         historyPromise,
         getChapter("JHN", 3, selectedTranslation),
         getTranslations(),
+        getTodayDevotional({ signal: ctx.signal }),
     ]);
 
     if (!ctx.isCurrent()) {
+        root.removeEventListener("click", handleHomeClick);
         return;
     }
+
+    if (devotionalResult.status === "fulfilled" && devotionalResult.value?.devotional) {
+        devotionalPayload = devotionalResult.value;
+        activeDevotionalPeriod = pickInitialPeriod(devotionalPayload.devotional);
+    } else {
+        devotionalPayload = null;
+    }
+    renderHomeDevotionalCard();
 
     const books = booksResult.status === "fulfilled" ? booksResult.value : { books: [], byId: {} };
     const translationsData = translationsResult.status === "fulfilled"
@@ -246,4 +431,8 @@ export default async function renderHome(root, ctx) {
             `;
         }
     }
+
+    return () => {
+        root.removeEventListener("click", handleHomeClick);
+    };
 }
