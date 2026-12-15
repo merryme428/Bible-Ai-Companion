@@ -56,6 +56,28 @@ class _FakeSession:
         return _FakeResult(self._rows)
 
 
+DEFAULT_TRANSLATION_META = {
+    "id": "eng_kjv",
+    "abbreviation": "KJV",
+    "fullName": "King James (Authorized) Version",
+    "name": "King James (Authorized) Version",
+    "englishName": "King James Version",
+    "shortName": "KJAV",
+    "language": "eng",
+    "languageEnglishName": "English",
+    "licenseUrl": "https://ebible.org/Scriptures/details.php?id=eng-kjv2006",
+    "license": {
+        "attribution": "not-required",
+        "commercialUse": "allowed",
+        "derivatives": "allowed",
+        "copyleft": False,
+        "publicDomain": True,
+    },
+    "aiAllowed": True,
+    "attributionRequired": False,
+    "attributionText": None,
+}
+
 FAKE_CHAPTER = {
     "chapter": {
         "content": [{"type": "heading", "content": ["Heading"]}]
@@ -274,6 +296,13 @@ class ScriptureRetrievalTests(unittest.IsolatedAsyncioTestCase):
         )
         self.fetch = self.fetch_patcher.start()
         self.addCleanup(self.fetch_patcher.stop)
+
+        self.translation_patcher = patch(
+            "backend.scripture.retrieval.require_translation",
+            new=AsyncMock(return_value=DEFAULT_TRANSLATION_META),
+        )
+        self.translation_patcher.start()
+        self.addCleanup(self.translation_patcher.stop)
         self.addCleanup(clear_chapter_cache)
 
     async def test_single_verse(self):

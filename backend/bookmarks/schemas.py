@@ -3,6 +3,8 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.bible_ids import DEFAULT_TRANSLATION, normalize_translation_code
+
 
 class BookmarkCreate(BaseModel):
 
@@ -11,7 +13,7 @@ class BookmarkCreate(BaseModel):
         extra="forbid",
     )
 
-    translation_code: str = "eng_kjv"
+    translation_code: str = DEFAULT_TRANSLATION
 
     book_id: str = Field(
         min_length=3,
@@ -46,7 +48,4 @@ class BookmarkCreate(BaseModel):
     @field_validator("translation_code")
     @classmethod
     def validate_translation(cls, value):
-        if value != "eng_kjv":
-            raise ValueError("Only KJV is currently supported.")
-
-        return value
+        return normalize_translation_code(value)

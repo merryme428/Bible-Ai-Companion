@@ -1,10 +1,14 @@
 import { api } from "../api.js";
 import {
     chapterVerses,
+    DEFAULT_TRANSLATION,
     findVerse,
     getBooks,
     getChapter,
+    getSelectedTranslation,
+    getTranslations,
     referenceLabel,
+    translationLabel,
 } from "../data.js";
 import { escapeHtml, formatRelative } from "../ui.js";
 
@@ -151,14 +155,16 @@ export default async function renderHome(root, ctx) {
         </footer>
     `;
 
+    const selectedTranslation = getSelectedTranslation();
     const historyPromise = ctx.sessionReady
         ? api.get("/api/reading-history/?limit=1")
         : Promise.resolve(null);
 
-    const [booksResult, historyResult, chapterResult] = await Promise.allSettled([
-        getBooks(),
+    const [booksResult, historyResult, chapterResult, translationsResult] = await Promise.allSettled([
+        getBooks(selectedTranslation),
         historyPromise,
-        getChapter("JHN", 3),
+        getChapter("JHN", 3, selectedTranslation),
+        getTranslations(),
     ]);
 
     if (!ctx.isCurrent()) {
@@ -166,6 +172,13 @@ export default async function renderHome(root, ctx) {
     }
 
     const books = booksResult.status === "fulfilled" ? booksResult.value : { books: [], byId: {} };
+    const translationsData = translationsResult.status === "fulfilled"
+        ? translationsResult.value
+        : { byId: {} };
+    const selectedMeta = translationsData.byId[selectedTranslation];
+    const selectedLabel = selectedMeta
+        ? translationLabel(selectedMeta)
+        : (selectedTranslation === DEFAULT_TRANSLATION ? "KJV" : selectedTranslation);
 
     if (historyResult.status === "fulfilled" && historyResult.value?.reading_history?.length) {
         const entry = historyResult.value.reading_history[0];
@@ -175,6 +188,11 @@ export default async function renderHome(root, ctx) {
             entry.chapter_number,
             entry.last_verse_number,
         );
+        const entryTranslation = entry.translation_code || DEFAULT_TRANSLATION;
+        const entryMeta = translationsData.byId[entryTranslation];
+        const entryLabel = entryMeta
+            ? translationLabel(entryMeta)
+            : (entryTranslation === DEFAULT_TRANSLATION ? "KJV" : entryTranslation);
 
         const container = document.getElementById("home-continue");
 
@@ -186,9 +204,9 @@ export default async function renderHome(root, ctx) {
                     <div class="continue-copy">
                         <span class="eyebrow">CONTINUE READING</span>
                         <h2>${escapeHtml(reference)}</h2>
-                        <p>Picked up ${escapeHtml(formatRelative(entry.last_read_at))}. KJV.</p>
+                        <p>Picked up ${escapeHtml(formatRelative(entry.last_read_at))}. ${escapeHtml(entryLabel)}.</p>
                     </div>
-                    <a class="button button-primary" href="#/read/${encodeURIComponent(entry.book_id)}/${Number(entry.chapter_number)}">
+                    <a class="button button-primary" href="#/read/${encodeURIComponent(entry.book_id)}/${Number(entry.chapter_number)}?translation=${encodeURIComponent(entryTranslation)}">
                         Continue <span aria-hidden="true">→</span>
                     </a>
                 </div>
@@ -208,12 +226,12 @@ export default async function renderHome(root, ctx) {
                 <div class="reflection-icon">✦</div>
 
                 <div class="reflection-content">
-                    <span class="eyebrow">VERSE TO EXPLORE · KJV</span>
+                    <span class="eyebrow">VERSE TO EXPLORE · ${escapeHtml(selectedLabel)}</span>
                     <h2>John 3:16</h2>
                     <p class="reflection-text">“${escapeHtml(verse.text)}”</p>
 
                     <div class="reflection-actions">
-                        <a class="button button-primary" href="#/read/JHN/3">
+                        <a class="button button-primary" href="#/read/JHN/3?translation=${encodeURIComponent(selectedTranslation)}">
                             Read chapter (${total} verses)
                         </a>
                         <a class="button button-ghost" href="#/ai?draft=${encodeURIComponent(

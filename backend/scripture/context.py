@@ -1,4 +1,4 @@
-"""Turn a chat message into the Scripture context sent to Gemini."""
+"""Turn a chat message into the Scripture context sent to the AI providers."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import logging
 
 from fastapi import HTTPException
 
+from backend.bible_ids import DEFAULT_TRANSLATION, normalize_translation_code
 from backend.scripture.references import (
     BibleReference,
     detect_references,
@@ -44,15 +45,33 @@ def _context_ranges(context: dict) -> tuple[tuple[int, int], ...]:
     return tuple(ranges)
 
 
+def _context_translation_id(context: dict) -> str:
+    translation_id = context.get("translation_id")
+
+    if translation_id:
+        return str(translation_id)
+
+    label = str(context.get("translation") or "").upper()
+
+    if label in {"KJV", "KJAV", "ENG_KJV", ""}:
+        return DEFAULT_TRANSLATION
+
+    return str(context.get("translation") or DEFAULT_TRANSLATION)
+
+
 def _find_reusable_context(
     reference: BibleReference,
     previous_contexts: list[dict],
+    translation: str = DEFAULT_TRANSLATION,
 ) -> dict | None:
     for context in previous_contexts:
         if not isinstance(context, dict):
             continue
 
         if context.get("book_id") != reference.book_id:
+            continue
+
+        if _context_translation_id(context) != translation:
             continue
 
         try:
@@ -82,17 +101,24 @@ def _find_reusable_context(
             reusable.setdefault("book_name", reference.book_name)
             reusable.setdefault("chapter", reference.chapter)
             reusable.setdefault("verse_ranges", context.get("verse_ranges", []))
-            reusable.setdefault("translation", "KJV")
+            reusable.setdefault(
+                "translation",
+                "KJV" if translation == DEFAULT_TRANSLATION else translation,
+            )
+            reusable.setdefault("translation_id", translation)
 
             return reusable
 
     return None
 
 
-async def _fetch_context(reference: BibleReference) -> dict | None:
+async def _fetch_context(
+    reference: BibleReference,
+    translation: str = DEFAULT_TRANSLATION,
+) -> dict | None:
     try:
         return await asyncio.wait_for(
-            build_reference_context(reference),
+            build_reference_context(reference, translation),
             timeout=REFERENCE_FETCH_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
@@ -118,15 +144,23 @@ async def _fetch_context(reference: BibleReference) -> dict | None:
 async def build_chat_scripture_context(
     message: str,
     previous_contexts: list[dict] | None = None,
+    translation: str = DEFAULT_TRANSLATION,
 ) -> list[dict]:
     """Resolve the passage(s) the current chat turn should use.
 
     An explicit reference in the new message always wins. Otherwise a
-    follow-up cue reuses or adjusts the previous passage. Unrelated new
-    questions get no Scripture context, so old passages do not bias them.
+    follow-up cue reuses or adjusts the previous passage, but only when it
+    belongs to the selected translation. Unrelated new questions get no
+    Scripture context, so old passages do not bias them.
     """
 
     previous_contexts = previous_contexts or []
+
+    try:
+        selected_translation = normalize_translation_code(translation)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
     explicit = detect_references(message)
 
     if explicit:
@@ -163,12 +197,16 @@ async def build_chat_scripture_context(
         unique_references.append(reference)
 
     async def resolve(reference: BibleReference) -> dict | None:
-        context = _find_reusable_context(reference, previous_contexts)
+        context = _find_reusable_context(
+            reference,
+            previous_contexts,
+            selected_translation,
+        )
 
         if context is not None:
             return context
 
-        return await _fetch_context(reference)
+        return await _fetch_context(reference, selected_translation)
 
     # Fetch independent passages concurrently so a turn with several
     # references does not wait for them one after another.
@@ -216,6 +254,14 @@ def build_citations(
             "chapter": context.get("chapter"),
             "verse_ranges": context.get("verse_ranges", []),
             "verses": context.get("verses", []),
+            "translation": context.get("translation"),
+            "translation_id": context.get("translation_id"),
+            "translation_name": context.get("translation_name"),
+            "translation_short_name": context.get("translation_short_name"),
+            "translation_language": context.get("translation_language"),
+            "translation_license_url": context.get("translation_license_url"),
+            "translation_attribution": context.get("translation_attribution"),
+            "attribution_required": context.get("attribution_required"),
         }
         for context in contexts
     ]
@@ -223,8 +269,10 @@ def build_citations(
     if not passages and not validation.get("invalid_references"):
         return None
 
+    first = contexts[0] if contexts else {}
     return {
-        "translation": "KJV",
+        "translation": first.get("translation", "KJV"),
+        "translation_id": first.get("translation_id", DEFAULT_TRANSLATION),
         "passages": passages,
         "validation": validation,
     }

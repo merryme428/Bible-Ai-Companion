@@ -9,6 +9,8 @@ from pydantic import (
     model_validator
 )
 
+from backend.bible_ids import normalize_translation_code
+
 
 class PreferencesUpdate(BaseModel):
 
@@ -34,13 +36,10 @@ class PreferencesUpdate(BaseModel):
     @field_validator("default_translation")
     @classmethod
     def validate_translation(cls, value):
+        if value is None:
+            return None
 
-        if value is not None and value != "eng_kjv":
-            raise ValueError(
-                "Only KJV is currently supported."
-            )
-
-        return value
+        return normalize_translation_code(value)
 
     @model_validator(mode="after")
     def validate_update(self):

@@ -9,6 +9,7 @@ from database.db_connection import get_db
 from backend.guest_sessions.guest_service import get_current_guest
 from backend.security.rate_limit_config import preferences_update_limit
 
+from backend.bible_api import require_translation
 from backend.guest_preferences.schemas import PreferencesUpdate
 
 
@@ -16,12 +17,17 @@ router = APIRouter()
 
 
 @router.patch("/")
-def update_preferences(
+async def update_preferences(
     request: PreferencesUpdate,
     _: None = Depends(preferences_update_limit),
     guest_id: int = Depends(get_current_guest),
     db: Session = Depends(get_db)
 ):
+
+    if request.default_translation is not None:
+        # Only translations that exist in the catalog and permit Sheep's
+        # intended use can be saved as the default.
+        await require_translation(request.default_translation)
 
     try:
         # Create the row if needed and update only the submitted fields in a

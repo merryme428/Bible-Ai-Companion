@@ -11,7 +11,10 @@ from backend.guest_sessions.guest_service import (
     get_utc_now
 )
 
-from backend.bible_api import fetch_bible_data
+from backend.bible_api import (
+    extract_simple_verse_numbers,
+    fetch_bible_chapter,
+)
 from backend.reading_history.schemas import ReadingRecord
 from backend.security.rate_limit_config import reading_record_limit
 
@@ -27,23 +30,16 @@ async def record_reading(
     db: Session = Depends(get_db)
 ):
 
-    # Verify that the requested Bible chapter exists.
-    endpoint = (
-        f"eng_kjv/{request.book_id}/"
-        f"{request.chapter_number}.simple.json"
+    # Verify that the requested Bible chapter exists in the selected
+    # translation.
+    bible_data = await fetch_bible_chapter(
+        request.translation_code,
+        request.book_id,
+        request.chapter_number,
+        simple=True,
     )
 
-    bible_data = await fetch_bible_data(endpoint)
-
-    chapter_content = bible_data.get(
-        "chapter", {}
-    ).get("content", [])
-
-    valid_verses = {
-        int(item["number"])
-        for item in chapter_content
-        if item.get("type") == "verse"
-    }
+    valid_verses = extract_simple_verse_numbers(bible_data)
 
     if not valid_verses:
         raise HTTPException(

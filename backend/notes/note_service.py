@@ -1,37 +1,30 @@
-
 from fastapi import HTTPException
 
-from backend.bible_api import fetch_bible_data
+from backend.bible_api import extract_simple_verse_numbers, fetch_bible_chapter
+from backend.bible_ids import DEFAULT_TRANSLATION
 
 
 async def validate_note_reference(
     book_id: str,
     chapter_number: int,
-    verse_number: int | None = None
+    verse_number: int | None = None,
+    translation_code: str = DEFAULT_TRANSLATION,
 ):
     """Verify that the Bible chapter and optional verse exist."""
 
-    endpoint = (
-        f"eng_kjv/{book_id.upper()}/"
-        f"{chapter_number}.simple.json"
+    data = await fetch_bible_chapter(
+        translation_code,
+        book_id.upper(),
+        chapter_number,
+        simple=True,
     )
 
-    data = await fetch_bible_data(endpoint)
-
-    content = (
-        data.get("chapter", {}).get("content", [])
-    )
-
-    valid_verses = {
-        int(item["number"])
-        for item in content
-        if item.get("type") == "verse"
-    }
+    valid_verses = extract_simple_verse_numbers(data)
 
     if not valid_verses:
         raise HTTPException(
             status_code=404,
-            detail="Bible chapter not found."
+            detail="Bible chapter not found.",
         )
 
     if (
@@ -40,5 +33,5 @@ async def validate_note_reference(
     ):
         raise HTTPException(
             status_code=404,
-            detail="Bible verse not found."
+            detail="Bible verse not found.",
         )

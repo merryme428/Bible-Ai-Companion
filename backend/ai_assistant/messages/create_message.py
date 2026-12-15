@@ -12,7 +12,9 @@ from database.db_connection import get_db
 from backend.guest_sessions.guest_service import get_current_guest
 
 from backend.ai_service import AIServiceError, create_ai_chat_reply
-from backend.ai_assistant.schemas import UserMessageCreate
+from backend.ai_assistant.schemas import UserMessageCreate, UserMessageRetry
+from backend.bible_api import require_translation
+from backend.bible_ids import DEFAULT_TRANSLATION
 
 from backend.scripture.context import (
     build_chat_scripture_context,
@@ -129,6 +131,7 @@ async def _generate_and_persist_reply(
     guest_id: int,
     user_message: dict,
     success_message: str,
+    translation_id: str = DEFAULT_TRANSLATION,
 ) -> dict:
     user_message_id = int(user_message["id"])
 
@@ -168,6 +171,7 @@ async def _generate_and_persist_reply(
             scripture_contexts = await build_chat_scripture_context(
                 user_message["content"],
                 previous_passages,
+                translation=translation_id,
             )
 
             reply_text = await create_ai_chat_reply(
@@ -175,8 +179,20 @@ async def _generate_and_persist_reply(
                 scripture_contexts,
             )
 
-            validation = validate_answer_references(reply_text)
-            reply_text = append_validation_note(reply_text, validation)
+            validation = validate_answer_references(
+                reply_text,
+                translation_id,
+            )
+            translation_label = (
+                scripture_contexts[0].get("translation")
+                if scripture_contexts
+                else ("KJV" if translation_id == DEFAULT_TRANSLATION else None)
+            )
+            reply_text = append_validation_note(
+                reply_text,
+                validation,
+                translation_label,
+            )
             citations = build_citations(scripture_contexts, validation)
 
         except Exception as error:
@@ -267,6 +283,12 @@ async def create_message(
     db: Session = Depends(get_db)
 ):
 
+    if request.translation is not None:
+        meta = await require_translation(request.translation)
+        translation_id = meta["id"]
+    else:
+        translation_id = DEFAULT_TRANSLATION
+
     # Persist the user's message before calling the AI. If Gemini or the
     # Bible API fails, the message the user typed is preserved in the DB.
     try:
@@ -338,6 +360,7 @@ async def create_message(
         guest_id=guest_id,
         user_message=user_message,
         success_message="Message sent and AI reply generated.",
+        translation_id=translation_id,
     )
 
 
@@ -348,8 +371,15 @@ async def retry_message(
     _: None = Depends(ai_question_limit),
     guest_id: int = Depends(get_current_guest),
     db: Session = Depends(get_db),
+    request: UserMessageRetry | None = None,
 ):
     """Retry AI generation for a saved user message without duplicating either side."""
+
+    translation_id = DEFAULT_TRANSLATION
+
+    if request is not None and request.translation is not None:
+        meta = await require_translation(request.translation)
+        translation_id = meta["id"]
 
     try:
         get_owned_conversation(db, conversation_id, guest_id)
@@ -380,4 +410,5 @@ async def retry_message(
         guest_id=guest_id,
         user_message=user_message_dict,
         success_message="AI reply generated.",
+        translation_id=translation_id,
     )

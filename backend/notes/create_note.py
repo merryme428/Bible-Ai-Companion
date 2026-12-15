@@ -27,7 +27,8 @@ async def create_note(
         await validate_note_reference(
             request.book_id,
             request.chapter_number,
-            request.verse_number
+            request.verse_number,
+            request.translation_code,
         )
 
     try:

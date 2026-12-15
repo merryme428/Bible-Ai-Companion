@@ -1,36 +1,85 @@
 /* Bible metadata + chapter loading with a small in-memory cache. */
 
-import { api } from "./api.js";
+import { api, getPreferences } from "./api.js";
 import { escapeHtml } from "./ui.js";
 
-const BOOKS_STORAGE_KEY = "sheeps.books.v1";
+export const DEFAULT_TRANSLATION = "eng_kjv";
+
+const TRANSLATIONS_STORAGE_KEY = "sheeps.translations.v1";
+const TRANSLATION_SELECTION_KEY = "sheeps.translation.v1";
+const BOOKS_STORAGE_PREFIX = "sheeps.books.v2.";
 const CHAPTER_TTL_MS = 10 * 60 * 1000;
 
-let booksPromise = null;
+let translationsPromise = null;
+const booksPromises = new Map();
 const chapterCache = new Map();
 
-export function getBooks() {
-    if (!booksPromise) {
-        booksPromise = (async () => {
-            try {
-                const cached = JSON.parse(sessionStorage.getItem(BOOKS_STORAGE_KEY) || "null");
+export function translationLabel(meta) {
+    if (!meta) {
+        return "";
+    }
 
-                if (cached?.books?.length) {
-                    return shapeBooks(cached);
+    if (meta.id === DEFAULT_TRANSLATION) {
+        return "KJV";
+    }
+
+    return meta.abbreviation || meta.shortName || meta.id || "";
+}
+
+export function translationName(meta) {
+    if (!meta) {
+        return "";
+    }
+
+    return meta.englishName || meta.fullName || meta.name || meta.id || "";
+}
+
+function shapeTranslations(data) {
+    const translations = (data?.translations || [])
+        .slice()
+        .sort((a, b) => {
+            const languageCompare = String(
+                a.languageEnglishName || a.language || "",
+            ).localeCompare(String(b.languageEnglishName || b.language || ""));
+
+            if (languageCompare !== 0) {
+                return languageCompare;
+            }
+
+            return translationName(a).localeCompare(translationName(b));
+        });
+
+    return {
+        defaultTranslation: data?.default || DEFAULT_TRANSLATION,
+        translations,
+        byId: Object.fromEntries(translations.map((item) => [item.id, item])),
+    };
+}
+
+export function getTranslations() {
+    if (!translationsPromise) {
+        translationsPromise = (async () => {
+            try {
+                const cached = JSON.parse(
+                    sessionStorage.getItem(TRANSLATIONS_STORAGE_KEY) || "null",
+                );
+
+                if (cached?.translations?.length) {
+                    return shapeTranslations(cached);
                 }
             } catch (error) {
                 /* Ignore an unreadable cache and fetch fresh data. */
             }
 
-            const data = await api.get("/api/bible/books");
-            const payload = shapeBooks(data);
+            const data = await api.get("/api/bible/translations");
+            const payload = shapeTranslations(data);
 
             try {
                 sessionStorage.setItem(
-                    BOOKS_STORAGE_KEY,
+                    TRANSLATIONS_STORAGE_KEY,
                     JSON.stringify({
-                        translation: payload.translation,
-                        books: payload.books,
+                        default: payload.defaultTranslation,
+                        translations: payload.translations,
                     }),
                 );
             } catch (error) {
@@ -39,12 +88,44 @@ export function getBooks() {
 
             return payload;
         })().catch((error) => {
-            booksPromise = null;
+            translationsPromise = null;
             throw error;
         });
     }
 
-    return booksPromise;
+    return translationsPromise;
+}
+
+export function clearTranslationsCache() {
+    translationsPromise = null;
+}
+
+export function getSelectedTranslation() {
+    try {
+        const stored = localStorage.getItem(TRANSLATION_SELECTION_KEY);
+
+        if (stored) {
+            return stored;
+        }
+    } catch (error) {
+        /* Storage is optional. */
+    }
+
+    const preferred = getPreferences()?.default_translation;
+
+    return typeof preferred === "string" && preferred ? preferred : DEFAULT_TRANSLATION;
+}
+
+export function setSelectedTranslation(translationId) {
+    if (!translationId) {
+        return;
+    }
+
+    try {
+        localStorage.setItem(TRANSLATION_SELECTION_KEY, String(translationId));
+    } catch (error) {
+        /* Storage is optional; the current page still uses the selection. */
+    }
 }
 
 function shapeBooks(data) {
@@ -59,8 +140,60 @@ function shapeBooks(data) {
     };
 }
 
-export async function getChapter(bookId, chapter, { signal } = {}) {
-    const key = `${bookId}.${chapter}`;
+export function getBooks(translation = getSelectedTranslation()) {
+    const key = String(translation || DEFAULT_TRANSLATION);
+
+    if (!booksPromises.has(key)) {
+        const promise = (async () => {
+            try {
+                const cached = JSON.parse(
+                    sessionStorage.getItem(`${BOOKS_STORAGE_PREFIX}${key}`) || "null",
+                );
+
+                if (cached?.books?.length) {
+                    return shapeBooks(cached);
+                }
+            } catch (error) {
+                /* Ignore an unreadable cache and fetch fresh data. */
+            }
+
+            const data = await api.get(
+                `/api/bible/books?translation=${encodeURIComponent(key)}`,
+            );
+            const payload = shapeBooks(data);
+
+            try {
+                sessionStorage.setItem(
+                    `${BOOKS_STORAGE_PREFIX}${key}`,
+                    JSON.stringify({
+                        translation: payload.translation,
+                        books: payload.books,
+                    }),
+                );
+            } catch (error) {
+                /* Storage is optional. */
+            }
+
+            return payload;
+        })().catch((error) => {
+            booksPromises.delete(key);
+            throw error;
+        });
+
+        booksPromises.set(key, promise);
+    }
+
+    return booksPromises.get(key);
+}
+
+export async function getChapter(
+    bookId,
+    chapter,
+    translation = getSelectedTranslation(),
+    { signal } = {},
+) {
+    const translationId = String(translation || DEFAULT_TRANSLATION);
+    const key = `${translationId}.${bookId}.${chapter}`;
     const cached = chapterCache.get(key);
 
     if (cached && Date.now() - cached.at < CHAPTER_TTL_MS) {
@@ -68,7 +201,8 @@ export async function getChapter(bookId, chapter, { signal } = {}) {
     }
 
     const data = await api.get(
-        `/api/bible/${encodeURIComponent(bookId)}/${Number(chapter)}`,
+        `/api/bible/${encodeURIComponent(bookId)}/${Number(chapter)}`
+        + `?translation=${encodeURIComponent(translationId)}`,
         { signal },
     );
 
@@ -80,17 +214,48 @@ export function clearChapterCache() {
     chapterCache.clear();
 }
 
+function itemText(item) {
+    if (typeof item === "string") {
+        return item;
+    }
+
+    if (!item || typeof item !== "object") {
+        return "";
+    }
+
+    if (Array.isArray(item.content)) {
+        return item.content.map(itemText).filter(Boolean).join(" ");
+    }
+
+    if (typeof item.text === "string") {
+        return item.text;
+    }
+
+    return "";
+}
+
+function cleanVerseText(value) {
+    return String(value || "")
+        .replace(/¶/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
 export function chapterBlocks(data) {
     const content = data?.chapter?.content || [];
     const blocks = [];
 
     for (const item of content) {
         if (item.type === "verse") {
-            blocks.push({
-                type: "verse",
-                number: Number(item.number),
-                text: String(item.text || "").replace(/^¶\s*/, ""),
-            });
+            const text = cleanVerseText(itemText(item));
+
+            if (text) {
+                blocks.push({
+                    type: "verse",
+                    number: Number(item.number),
+                    text,
+                });
+            }
             continue;
         }
 
@@ -102,14 +267,12 @@ export function chapterBlocks(data) {
         }
 
         if (item.type === "hebrew_subtitle") {
-            blocks.push({ type: "subtitle", text: String(item.text || "") });
+            blocks.push({ type: "subtitle", text: cleanVerseText(itemText(item)) });
             continue;
         }
 
         if (item.type === "heading") {
-            const text = Array.isArray(item.content)
-                ? item.content.join(" ")
-                : String(item.content || "");
+            const text = cleanVerseText(itemText(item));
 
             if (text) {
                 blocks.push({ type: "heading", text });
@@ -117,8 +280,10 @@ export function chapterBlocks(data) {
             continue;
         }
 
-        if (item.text) {
-            blocks.push({ type: "text", text: String(item.text) });
+        const text = cleanVerseText(itemText(item));
+
+        if (text) {
+            blocks.push({ type: "text", text });
         }
     }
 

@@ -1,7 +1,11 @@
 /* Shared create/edit dialog for personal notes. */
 
 import { api } from "./api.js";
-import { bookOptions, getBooks } from "./data.js";
+import {
+    bookOptions,
+    getBooks,
+    getSelectedTranslation,
+} from "./data.js";
 import {
     openDialog,
     setBusy,
@@ -38,6 +42,9 @@ export async function openNoteDialog({ note = null, defaults = {}, onSaved = nul
     const bookId = note?.book_id || defaults.bookId || "";
     const chapter = note?.chapter_number ?? defaults.chapter ?? "";
     const verse = note?.verse_number ?? defaults.verse ?? "";
+    const translationId = note?.translation_code
+        || defaults.translationId
+        || getSelectedTranslation();
 
     bookSelect.innerHTML = bookOptions(books, bookId, { includeNone: true });
     heading.textContent = note ? "Edit note" : "New note";
@@ -86,7 +93,7 @@ export async function openNoteDialog({ note = null, defaults = {}, onSaved = nul
         const payload = { title, content };
 
         if (selectedBook) {
-            payload.translation_code = "eng_kjv";
+            payload.translation_code = translationId;
             payload.book_id = selectedBook;
             payload.chapter_number = selectedChapter;
 

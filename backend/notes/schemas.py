@@ -8,6 +8,8 @@ from pydantic import (
     model_validator
 )
 
+from backend.bible_ids import DEFAULT_TRANSLATION, normalize_translation_code
+
 
 class NoteFields(BaseModel):
 
@@ -78,13 +80,12 @@ class NoteFields(BaseModel):
                 "Chapter number is required when a book is selected."
             )
 
-        # Default to KJV for Bible-related notes
+        # Default to KJV for Bible-related notes.
         if self.translation_code is None:
-            self.translation_code = "eng_kjv"
-
-        elif self.translation_code != "eng_kjv":
-            raise ValueError(
-                "Only KJV is currently supported."
+            self.translation_code = DEFAULT_TRANSLATION
+        else:
+            self.translation_code = normalize_translation_code(
+                self.translation_code
             )
 
         return self

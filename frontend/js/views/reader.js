@@ -1,13 +1,19 @@
-import { api } from "../api.js";
+import { api, savePreferences } from "../api.js";
 import {
     adjacentChapter,
     aiDraftForPassage,
     bookOptions,
     chapterBlocks,
     chapterOptions,
+    DEFAULT_TRANSLATION,
     getBooks,
     getChapter,
+    getSelectedTranslation,
+    getTranslations,
     referenceLabel,
+    setSelectedTranslation,
+    translationLabel,
+    translationName,
     verseKey,
 } from "../data.js";
 import { openNoteDialog } from "../note-dialog.js";
@@ -25,13 +31,69 @@ import {
 
 const recordedChapters = new Set();
 
-function chapterMarkMap(records, bookId, chapter) {
+function readHref(bookId, chapter, translationId) {
+    const base = `#/read/${encodeURIComponent(bookId)}/${Number(chapter)}`;
+
+    return translationId
+        ? `${base}?translation=${encodeURIComponent(translationId)}`
+        : base;
+}
+
+function safeUrl(value) {
+    try {
+        const url = new URL(String(value || ""), window.location.href);
+        return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+    } catch (error) {
+        return "";
+    }
+}
+
+function renderAttribution(translation) {
+    const name = translation.englishName
+        || translation.fullName
+        || translation.name
+        || translation.id;
+    const license = translation.license || {};
+    const licenseUrl = safeUrl(translation.licenseUrl || translation.website);
+    const summaryParts = [];
+
+    if (license.publicDomain) {
+        summaryParts.push("Public domain");
+    } else {
+        if (license.commercialUse === "allowed") {
+            summaryParts.push("Commercial use allowed");
+        }
+        if (license.derivatives === "allowed") {
+            summaryParts.push("Derivatives allowed");
+        }
+    }
+
+    const attribution = translation.attributionRequired
+        ? translation.attributionText || name
+        : "";
+
+    return `
+        <footer class="reader-attribution">
+            <span class="reader-attribution-name">
+                ${escapeHtml(name)}
+                ${translation.shortName ? `(${escapeHtml(translation.shortName)})` : ""}
+                · ${escapeHtml(translation.languageEnglishName || translation.language || "")}
+            </span>
+            ${attribution ? `<span>Attribution: ${escapeHtml(attribution)}</span>` : ""}
+            ${summaryParts.length ? `<span>${escapeHtml(summaryParts.join(" · "))}</span>` : ""}
+            ${licenseUrl ? `<a href="${escapeHtml(licenseUrl)}" target="_blank" rel="noopener noreferrer">License and copyright</a>` : ""}
+        </footer>
+    `;
+}
+
+function chapterMarkMap(records, bookId, chapter, translationId) {
     const map = new Map();
 
     for (const record of records || []) {
         if (
             String(record.book_id) === bookId
             && Number(record.chapter_number) === Number(chapter)
+            && String(record.translation_code || DEFAULT_TRANSLATION) === translationId
         ) {
             map.set(
                 verseKey(bookId, chapter, record.verse_number),
@@ -43,7 +105,7 @@ function chapterMarkMap(records, bookId, chapter) {
     return map;
 }
 
-async function loadChapterMarks(bookId, chapter) {
+async function loadChapterMarks(bookId, chapter, translationId) {
     const [bookmarks, highlights] = await Promise.allSettled([
         api.get("/api/bookmarks/?limit=500"),
         api.get("/api/highlights/?limit=500"),
@@ -54,11 +116,13 @@ async function loadChapterMarks(bookId, chapter) {
             bookmarks.status === "fulfilled" ? bookmarks.value.bookmarks : [],
             bookId,
             chapter,
+            translationId,
         ),
         highlights: chapterMarkMap(
             highlights.status === "fulfilled" ? highlights.value.highlights : [],
             bookId,
             chapter,
+            translationId,
         ),
     };
 }
@@ -103,10 +167,53 @@ export default async function renderReader(root, ctx, route) {
     const requestedBook = String(route.segments[1] || "JHN").toUpperCase();
     const requestedChapter = Number.parseInt(route.segments[2] || "3", 10) || 1;
 
+    let translationsData;
+
+    try {
+        translationsData = await getTranslations();
+    } catch (error) {
+        root.innerHTML = errorView(
+            error.message || "Unable to load the Bible translation list.",
+            '<button class="button button-primary" type="button" data-retry>Try again</button>',
+        );
+        root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+        return;
+    }
+
+    if (!ctx.isCurrent()) {
+        return;
+    }
+
+    const requestedTranslation = route.query.get("translation")
+        || getSelectedTranslation();
+    const translation = translationsData.byId[requestedTranslation];
+
+    if (!translation) {
+        const fallbackId = translationsData.byId[translationsData.defaultTranslation]
+            ? translationsData.defaultTranslation
+            : translationsData.translations[0]?.id;
+
+        root.innerHTML = errorView(
+            `The Bible translation “${requestedTranslation}” is not available.`,
+            fallbackId
+                ? `<a class="button button-primary" href="#/read/${encodeURIComponent(requestedBook)}/${Number(requestedChapter)}?translation=${encodeURIComponent(fallbackId)}">Open an available translation</a>`
+                : "",
+        );
+        return;
+    }
+
+    setSelectedTranslation(translation.id);
+
+    if (ctx.sessionReady) {
+        savePreferences({ default_translation: translation.id }).catch(() => {
+            /* The local selection still works for this visit. */
+        });
+    }
+
     let booksData;
 
     try {
-        booksData = await getBooks();
+        booksData = await getBooks(translation.id);
     } catch (error) {
         root.innerHTML = errorView(
             error.message || "Unable to load the Bible book list.",
@@ -126,7 +233,7 @@ export default async function renderReader(root, ctx, route) {
     if (!book) {
         root.innerHTML = errorView(
             `“${requestedBook}” is not a recognised Bible book.`,
-            '<a class="button button-primary" href="#/read/JHN/3">Open John 3</a>',
+            `<a class="button button-primary" href="${readHref("JHN", 3, translation.id)}">Open John 3</a>`,
         );
         return;
     }
@@ -135,17 +242,24 @@ export default async function renderReader(root, ctx, route) {
     const chapter = Math.min(Math.max(1, requestedChapter), totalChapters);
 
     if (chapter !== requestedChapter) {
-        ctx.navigate(`#/read/${book.id}/${chapter}`);
+        ctx.navigate(readHref(book.id, chapter, translation.id));
         return;
     }
 
     const previous = adjacentChapter(books, book.id, chapter, -1);
     const next = adjacentChapter(books, book.id, chapter, 1);
 
+    const languages = [...new Map(
+        translationsData.translations.map((item) => [
+            item.language || "",
+            item.languageEnglishName || item.languageName || item.language || "Unknown",
+        ]),
+    )].sort((a, b) => a[1].localeCompare(b[1]));
+
     root.innerHTML = `
         <header class="view-head">
             <div>
-                <span class="eyebrow">SCRIPTURE · KJV</span>
+                <span class="eyebrow">SCRIPTURE · ${escapeHtml(translationLabel(translation))}</span>
                 <h1><span class="accent">${escapeHtml(book.name)}</span> ${chapter}</h1>
                 <p class="view-sub" id="reader-subtitle">Opening the chapter…</p>
             </div>
@@ -170,6 +284,51 @@ export default async function renderReader(root, ctx, route) {
                     <span>Chapter</span>
                     <select id="reader-chapter">${chapterOptions(book, chapter)}</select>
                 </label>
+
+                <div class="select-field translation-field">
+                    <span id="translation-field-label">Translation</span>
+                    <button
+                        type="button"
+                        class="translation-toggle"
+                        id="translation-toggle"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-labelledby="translation-field-label translation-toggle"
+                    >
+                        <span class="translation-toggle-main">${escapeHtml(translationLabel(translation))}</span>
+                        <span class="translation-toggle-name">${escapeHtml(translationName(translation))}</span>
+                        <span class="translation-toggle-caret" aria-hidden="true">▾</span>
+                    </button>
+
+                    <div class="translation-panel" id="translation-panel" hidden>
+                        <label class="translation-search-field">
+                            <span class="visually-hidden">Search translations</span>
+                            <input
+                                type="search"
+                                id="translation-search"
+                                placeholder="Search by name or language…"
+                                autocomplete="off"
+                            >
+                        </label>
+
+                        <label class="translation-language-field">
+                            <span class="visually-hidden">Filter by language</span>
+                            <select id="translation-language">
+                                <option value="">All languages</option>
+                                ${languages.map(([code, label]) => (
+                                    `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
+                                )).join("")}
+                            </select>
+                        </label>
+
+                        <div
+                            class="translation-options"
+                            id="translation-options"
+                            role="listbox"
+                            aria-label="Bible translations"
+                        ></div>
+                    </div>
+                </div>
             </div>
 
             <div class="reader-pager">
@@ -239,33 +398,163 @@ export default async function renderReader(root, ctx, route) {
     const prevButton = document.getElementById("reader-prev");
     const nextButton = document.getElementById("reader-next");
 
+    const translationToggle = document.getElementById("translation-toggle");
+    const translationPanel = document.getElementById("translation-panel");
+    const translationSearch = document.getElementById("translation-search");
+    const translationLanguage = document.getElementById("translation-language");
+    const translationOptions = document.getElementById("translation-options");
+
+    const translationFilter = {
+        search: "",
+        language: "",
+    };
+
+    function translationMatches(item) {
+        if (translationFilter.language && item.language !== translationFilter.language) {
+            return false;
+        }
+
+        const query = translationFilter.search.trim().toLowerCase();
+
+        if (!query) {
+            return true;
+        }
+
+        return [
+            item.name,
+            item.englishName,
+            item.fullName,
+            item.shortName,
+            item.abbreviation,
+            item.id,
+            item.language,
+            item.languageName,
+            item.languageEnglishName,
+        ].some((value) => String(value || "").toLowerCase().includes(query));
+    }
+
+    function renderTranslationOptions() {
+        const matches = translationsData.translations.filter(translationMatches);
+
+        if (!matches.length) {
+            translationOptions.innerHTML = '<p class="translation-empty">No translations match your search.</p>';
+            return;
+        }
+
+        translationOptions.innerHTML = matches
+            .map((item) => {
+                const selected = item.id === translation.id;
+                const nativeName = item.name && item.name !== item.englishName
+                    ? ` · ${item.name}`
+                    : "";
+                const language = item.languageEnglishName || item.languageName || item.language || "";
+
+                return `
+                    <button
+                        type="button"
+                        class="translation-option${selected ? " is-selected" : ""}"
+                        role="option"
+                        aria-selected="${selected ? "true" : "false"}"
+                        data-translation="${escapeHtml(item.id)}"
+                    >
+                        <span class="translation-option-abbr">${escapeHtml(translationLabel(item))}</span>
+                        <span class="translation-option-info">
+                            <strong>${escapeHtml(translationName(item))}</strong>
+                            <span>${escapeHtml(language)}${escapeHtml(nativeName)}</span>
+                        </span>
+                    </button>
+                `;
+            })
+            .join("");
+    }
+
+    function setTranslationPanelOpen(open) {
+        translationPanel.hidden = !open;
+        translationToggle.setAttribute("aria-expanded", String(open));
+
+        if (open) {
+            renderTranslationOptions();
+            translationSearch.focus();
+        }
+    }
+
+    function selectTranslation(translationId) {
+        if (!translationsData.byId[translationId]) {
+            return;
+        }
+
+        setSelectedTranslation(translationId);
+        setTranslationPanelOpen(false);
+
+        if (ctx.sessionReady) {
+            savePreferences({ default_translation: translationId }).catch(() => {
+                /* The local selection still works for this visit. */
+            });
+        }
+
+        ctx.navigate(readHref(book.id, chapter, translationId));
+    }
+
+    translationToggle.onclick = () => {
+        setTranslationPanelOpen(translationPanel.hidden);
+    };
+
+    translationSearch.addEventListener("input", () => {
+        translationFilter.search = translationSearch.value;
+        renderTranslationOptions();
+    });
+
+    translationLanguage.addEventListener("change", () => {
+        translationFilter.language = translationLanguage.value;
+        renderTranslationOptions();
+    });
+
+    translationOptions.addEventListener("click", (event) => {
+        const option = event.target.closest("[data-translation]");
+
+        if (option) {
+            selectTranslation(option.dataset.translation);
+        }
+    });
+
+    const onDocumentClick = (event) => {
+        if (
+            !translationPanel.hidden
+            && !event.target.closest(".translation-field")
+        ) {
+            setTranslationPanelOpen(false);
+        }
+    };
+
+    document.addEventListener("click", onDocumentClick);
+
     bookSelect.onchange = () => {
-        ctx.navigate(`#/read/${bookSelect.value}/1`);
+        ctx.navigate(readHref(bookSelect.value, 1, translation.id));
     };
 
     chapterSelect.onchange = () => {
-        ctx.navigate(`#/read/${book.id}/${chapterSelect.value}`);
+        ctx.navigate(readHref(book.id, chapterSelect.value, translation.id));
     };
 
     prevButton.onclick = () => {
         if (previous) {
-            ctx.navigate(`#/read/${previous.bookId}/${previous.chapter}`);
+            ctx.navigate(readHref(previous.bookId, previous.chapter, translation.id));
         }
     };
 
     nextButton.onclick = () => {
         if (next) {
-            ctx.navigate(`#/read/${next.bookId}/${next.chapter}`);
+            ctx.navigate(readHref(next.bookId, next.chapter, translation.id));
         }
     };
 
     let data;
     const marksPromise = ctx.sessionReady
-        ? loadChapterMarks(book.id, chapter)
+        ? loadChapterMarks(book.id, chapter, translation.id)
         : Promise.resolve({ bookmarks: new Map(), highlights: new Map() });
 
     try {
-        data = await getChapter(book.id, chapter, { signal: ctx.signal });
+        data = await getChapter(book.id, chapter, translation.id, { signal: ctx.signal });
     } catch (error) {
         if (ctx.signal.aborted || !ctx.isCurrent()) {
             return;
@@ -303,11 +592,11 @@ export default async function renderReader(root, ctx, route) {
         highlightChoice: "sage",
     };
 
-    content.innerHTML = renderBlocks(blocks);
-    document.title = `${book.name} ${chapter} | Sheep's`;
+    content.innerHTML = renderBlocks(blocks) + renderAttribution(translation);
+    document.title = `${book.name} ${chapter} (${translationLabel(translation)}) | Sheep's`;
 
     if (subtitle) {
-        subtitle.textContent = `${verses.length} verses · King James Version · read slowly, reflect deeply.`;
+        subtitle.textContent = `${verses.length} verses · ${translationName(translation)} (${translationLabel(translation)}) · read slowly, reflect deeply.`;
     }
 
     const highlightDialog = document.getElementById("highlight-dialog");
@@ -444,7 +733,7 @@ export default async function renderReader(root, ctx, route) {
                 toast("Bookmark removed.");
             } else {
                 const response = await api.post("/api/bookmarks/", {
-                    translation_code: "eng_kjv",
+                    translation_code: translation.id,
                     book_id: book.id,
                     chapter_number: chapter,
                     verse_number: verse,
@@ -452,6 +741,7 @@ export default async function renderReader(root, ctx, route) {
 
                 state.bookmarks.set(markKey, {
                     id: response.bookmark_id,
+                    translation_code: translation.id,
                     book_id: book.id,
                     chapter_number: chapter,
                     verse_number: verse,
@@ -495,7 +785,7 @@ export default async function renderReader(root, ctx, route) {
 
             if (!existing || removed) {
                 const response = await api.post("/api/highlights/", {
-                    translation_code: "eng_kjv",
+                    translation_code: translation.id,
                     book_id: book.id,
                     chapter_number: chapter,
                     verse_number: verse,
@@ -504,6 +794,7 @@ export default async function renderReader(root, ctx, route) {
 
                 state.highlights.set(markKey, {
                     id: response.highlight_id,
+                    translation_code: translation.id,
                     book_id: book.id,
                     chapter_number: chapter,
                     verse_number: verse,
@@ -591,6 +882,7 @@ export default async function renderReader(root, ctx, route) {
                 bookId: book.id,
                 chapter,
                 verse: state.selected,
+                translationId: translation.id,
             },
         });
     };
@@ -633,8 +925,15 @@ export default async function renderReader(root, ctx, route) {
     highlightRemove.onclick = removeHighlight;
 
     const onKeydown = (event) => {
-        if (event.key === "Escape" && !actions.hidden) {
-            closeActions();
+        if (event.key === "Escape") {
+            if (!actions.hidden) {
+                closeActions();
+            }
+
+            if (!translationPanel.hidden) {
+                setTranslationPanelOpen(false);
+                translationToggle.focus();
+            }
         }
     };
 
@@ -643,13 +942,13 @@ export default async function renderReader(root, ctx, route) {
     refreshMarks();
 
     if (ctx.sessionReady) {
-        const recordKey = `${book.id}.${chapter}`;
+        const recordKey = `${translation.id}.${book.id}.${chapter}`;
 
         if (!recordedChapters.has(recordKey)) {
             recordedChapters.add(recordKey);
 
             api.post("/api/reading-history/", {
-                translation_code: "eng_kjv",
+                translation_code: translation.id,
                 book_id: book.id,
                 chapter_number: chapter,
             }).catch(() => {
@@ -660,6 +959,7 @@ export default async function renderReader(root, ctx, route) {
 
     return () => {
         document.removeEventListener("keydown", onKeydown);
+        document.removeEventListener("click", onDocumentClick);
         highlightForm.onsubmit = null;
         highlightColors.onclick = null;
         highlightRemove.onclick = null;

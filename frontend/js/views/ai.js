@@ -1,4 +1,5 @@
 import { api } from "../api.js";
+import { getSelectedTranslation } from "../data.js";
 import {
     confirmDialog,
     emptyState,
@@ -372,6 +373,7 @@ export default async function renderAI(root, ctx, route) {
         try {
             const response = await api.post(
                 `/api/ai/conversations/${conversationId}/messages/${userMessageId}/retry`,
+                { translation: getSelectedTranslation() },
             );
 
             typing.remove();
@@ -470,7 +472,10 @@ export default async function renderAI(root, ctx, route) {
 
             const response = await api.post(
                 `/api/ai/conversations/${conversationId}/messages`,
-                { content: text },
+                {
+                    content: text,
+                    translation: getSelectedTranslation(),
+                },
             );
 
             typing.remove();

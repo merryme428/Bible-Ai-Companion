@@ -1,5 +1,6 @@
 import { api } from "../api.js";
 import {
+    DEFAULT_TRANSLATION,
     findVerse,
     getBooks,
     getChapter,
@@ -30,7 +31,9 @@ function head({ eyebrow, title, description, action = "" }) {
 }
 
 function readerHref(record) {
-    return `#/read/${encodeURIComponent(record.book_id)}/${Number(record.chapter_number)}`;
+    const translation = record.translation_code || DEFAULT_TRANSLATION;
+
+    return `#/read/${encodeURIComponent(record.book_id)}/${Number(record.chapter_number)}?translation=${encodeURIComponent(translation)}`;
 }
 
 function booksFrom(result) {
@@ -41,7 +44,8 @@ async function fillPreviews(container, records, ctx) {
     const groups = new Map();
 
     for (const record of records) {
-        const key = `${record.book_id}.${record.chapter_number}`;
+        const translation = record.translation_code || DEFAULT_TRANSLATION;
+        const key = `${translation}.${record.book_id}.${record.chapter_number}`;
 
         if (!groups.has(key)) {
             groups.set(key, []);
@@ -54,8 +58,8 @@ async function fillPreviews(container, records, ctx) {
 
     const results = await Promise.allSettled(
         keys.map(async (key) => {
-            const [bookId, chapter] = key.split(".");
-            const data = await getChapter(bookId, Number(chapter));
+            const [translation, bookId, chapter] = key.split(".");
+            const data = await getChapter(bookId, Number(chapter), translation);
             return { key, data };
         }),
     );
@@ -81,7 +85,8 @@ async function fillPreviews(container, records, ctx) {
             continue;
         }
 
-        const data = chapters.get(`${record.book_id}.${record.chapter_number}`);
+        const recordTranslation = record.translation_code || DEFAULT_TRANSLATION;
+        const data = chapters.get(`${recordTranslation}.${record.book_id}.${record.chapter_number}`);
         const verse = data ? findVerse(data, record.verse_number) : null;
 
         element.classList.remove("is-loading");
@@ -419,7 +424,7 @@ export async function renderNotes(root, ctx) {
 
                                     ${
                                         reference
-                                            ? `<a class="reference-chip" href="#/read/${encodeURIComponent(note.book_id)}/${Number(note.chapter_number)}">${escapeHtml(reference)}</a>`
+                                            ? `<a class="reference-chip" href="#/read/${encodeURIComponent(note.book_id)}/${Number(note.chapter_number)}?translation=${encodeURIComponent(note.translation_code || DEFAULT_TRANSLATION)}">${escapeHtml(reference)}</a>`
                                             : ""
                                     }
 

@@ -7,7 +7,11 @@ import {
     loadPreferences,
     savePreferences,
 } from "./api.js";
-import { getBooks } from "./data.js";
+import {
+    getBooks,
+    getSelectedTranslation,
+    getTranslations,
+} from "./data.js";
 import { errorView, loadingView, toast } from "./ui.js";
 
 import renderHome from "./views/home.js";
@@ -492,7 +496,9 @@ async function boot() {
         syncShellControls();
 
         // Warm the Bible metadata in the background; the reader awaits it.
-        getBooks().catch(() => {});
+        getTranslations()
+            .then(() => getBooks(getSelectedTranslation()))
+            .catch(() => {});
 
         try {
             await api.ensureSession();

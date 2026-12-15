@@ -1,6 +1,10 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from backend.ai_service import create_ai_preview
+from backend.bible_ids import (
+    DEFAULT_TRANSLATION,
+    normalize_translation_code,
+)
 from backend.security.rate_limit_config import (
     ai_question_limit
 )
@@ -38,10 +42,23 @@ class AIQuestion(BaseModel):
         le=176
     )
 
+    translation: str | None = Field(
+        default=None,
+        max_length=30,
+    )
+
     @field_validator("book")
     @classmethod
     def uppercase_book(cls, value: str) -> str:
         return value.upper()
+
+    @field_validator("translation")
+    @classmethod
+    def validate_translation(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        return normalize_translation_code(value)
 
 
 class ScriptureVerse(BaseModel):
@@ -52,6 +69,13 @@ class ScriptureVerse(BaseModel):
 class ScriptureContext(BaseModel):
     reference: str
     translation: str
+    translation_id: str | None = None
+    translation_name: str | None = None
+    translation_short_name: str | None = None
+    translation_language: str | None = None
+    translation_license_url: str | None = None
+    translation_attribution: str | None = None
+    attribution_required: bool = False
     verses: list[ScriptureVerse]
     scripture_text: str
 
@@ -73,7 +97,8 @@ async def ask_ai(
         question=request.question,
         book=request.book,
         chapter=request.chapter,
-        verse=request.verse
+        verse=request.verse,
+        translation=request.translation or DEFAULT_TRANSLATION,
     )
 
     return result

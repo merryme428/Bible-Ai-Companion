@@ -4,6 +4,8 @@ import re
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from backend.bible_ids import DEFAULT_TRANSLATION, normalize_translation_code
+
 
 class HighlightCreate(BaseModel):
 
@@ -12,7 +14,7 @@ class HighlightCreate(BaseModel):
         extra="forbid",
     )
 
-    translation_code: str = "eng_kjv"
+    translation_code: str = DEFAULT_TRANSLATION
 
     book_id: str = Field(
         min_length=3,
@@ -54,7 +56,4 @@ class HighlightCreate(BaseModel):
     @field_validator("translation_code")
     @classmethod
     def validate_translation(cls, value):
-        if value != "eng_kjv":
-            raise ValueError("Only KJV is currently supported.")
-
-        return value
+        return normalize_translation_code(value)

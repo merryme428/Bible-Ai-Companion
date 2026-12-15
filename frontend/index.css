@@ -1318,6 +1318,160 @@ html:not(.has-js) #boot-loading {
     cursor: pointer;
 }
 
+.translation-field {
+    position: relative;
+}
+
+.translation-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 220px;
+    max-width: 320px;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.9rem;
+    letter-spacing: 0;
+    text-transform: none;
+    cursor: pointer;
+}
+
+.translation-toggle-main {
+    font-weight: 700;
+    color: var(--accent-ink, var(--accent));
+    white-space: nowrap;
+}
+
+.translation-toggle-name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+}
+
+.translation-toggle-caret {
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+.translation-panel {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 6px);
+    left: 0;
+    width: min(360px, 90vw);
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow-soft);
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.translation-search-field input,
+.translation-language-field select {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.88rem;
+}
+
+.translation-language-field {
+    display: block;
+    margin-top: 8px;
+}
+
+.translation-options {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 280px;
+    margin-top: 10px;
+    overflow-y: auto;
+}
+
+.translation-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 9px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.translation-option:hover,
+.translation-option:focus-visible {
+    background: var(--surface-2, var(--bg));
+}
+
+.translation-option.is-selected {
+    border-color: var(--line);
+    background: var(--surface-2, var(--bg));
+}
+
+.translation-option-abbr {
+    min-width: 46px;
+    padding-top: 2px;
+    color: var(--accent-ink, var(--accent));
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.translation-option-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.translation-option-info strong {
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.translation-option-info span,
+.translation-empty {
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+
+.translation-empty {
+    margin: 8px 4px;
+}
+
+.reader-attribution {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-top: 30px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 0.78rem;
+    line-height: 1.5;
+}
+
+.reader-attribution a {
+    color: inherit;
+    text-decoration: underline;
+}
+
 .reader-pager {
     display: flex;
     gap: 8px;
@@ -2707,6 +2861,21 @@ html:not(.has-js) #boot-loading {
 
     .select-field select {
         min-width: 0;
+        width: 100%;
+    }
+
+    .translation-field {
+        flex-basis: 100%;
+        position: relative;
+    }
+
+    .translation-toggle {
+        min-width: 0;
+        max-width: none;
+        width: 100%;
+    }
+
+    .translation-panel {
         width: 100%;
     }
 

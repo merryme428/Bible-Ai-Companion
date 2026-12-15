@@ -6,7 +6,10 @@ from sqlalchemy.orm import Session
 
 from database.db_connection import get_db
 from backend.guest_sessions.guest_service import get_current_guest
-from backend.bible_api import fetch_bible_data
+from backend.bible_api import (
+    extract_simple_verse_numbers,
+    fetch_bible_chapter,
+)
 from backend.bookmarks.schemas import BookmarkCreate
 from backend.security.rate_limit_config import (
     bookmark_creation_limit
@@ -23,23 +26,16 @@ async def add_bookmark(
     db: Session = Depends(get_db)
 ):
 
-    # Verify that the requested Bible chapter exists.
-    endpoint = (
-        f"eng_kjv/{request.book_id}/"
-        f"{request.chapter_number}.simple.json"
+    # Verify that the requested Bible chapter exists in the selected
+    # translation, and that its license permits use in Sheep's.
+    bible_data = await fetch_bible_chapter(
+        request.translation_code,
+        request.book_id,
+        request.chapter_number,
+        simple=True,
     )
 
-    bible_data = await fetch_bible_data(endpoint)
-
-    chapter_content = bible_data.get(
-        "chapter", {}
-    ).get("content", [])
-
-    valid_verses = {
-        int(item["number"])
-        for item in chapter_content
-        if item.get("type") == "verse"
-    }
+    valid_verses = extract_simple_verse_numbers(bible_data)
 
     if request.verse_number not in valid_verses:
         raise HTTPException(

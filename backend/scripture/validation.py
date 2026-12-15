@@ -7,6 +7,7 @@ so validation adds no extra network traffic.
 
 from __future__ import annotations
 
+from backend.bible_ids import DEFAULT_TRANSLATION
 from backend.scripture.books import BOOKS_BY_ID
 from backend.scripture.references import BibleReference, detect_references
 from backend.scripture.retrieval import get_cached_chapter_verses
@@ -15,7 +16,10 @@ from backend.scripture.retrieval import get_cached_chapter_verses
 MAX_VALIDATED_REFERENCES = 8
 
 
-def validate_reference(reference: BibleReference) -> str | None:
+def validate_reference(
+    reference: BibleReference,
+    translation: str = DEFAULT_TRANSLATION,
+) -> str | None:
     """Return a short problem description, or ``None`` when it looks valid."""
 
     book = BOOKS_BY_ID.get(reference.book_id)
@@ -29,6 +33,7 @@ def validate_reference(reference: BibleReference) -> str | None:
     cached = get_cached_chapter_verses(
         reference.book_id,
         reference.chapter,
+        translation,
     )
 
     if cached is None:
@@ -49,7 +54,10 @@ def validate_reference(reference: BibleReference) -> str | None:
     return None
 
 
-def validate_answer_references(answer: str) -> dict:
+def validate_answer_references(
+    answer: str,
+    translation: str = DEFAULT_TRANSLATION,
+) -> dict:
     """Check every reference the model cited in its answer."""
 
     invalid = []
@@ -63,7 +71,7 @@ def validate_answer_references(answer: str) -> dict:
 
         seen.add(label)
 
-        if validate_reference(reference) is not None:
+        if validate_reference(reference, translation) is not None:
             invalid.append(label)
 
     return {
@@ -72,7 +80,11 @@ def validate_answer_references(answer: str) -> dict:
     }
 
 
-def append_validation_note(answer: str, validation: dict | None) -> str:
+def append_validation_note(
+    answer: str,
+    validation: dict | None,
+    translation_label: str | None = None,
+) -> str:
     """Acknowledge references that could not be verified."""
 
     invalid = (validation or {}).get("invalid_references") or []
@@ -81,8 +93,13 @@ def append_validation_note(answer: str, validation: dict | None) -> str:
         return answer
 
     labels = ", ".join(invalid[:5])
+    source = (
+        f"the {translation_label} text"
+        if translation_label
+        else "the selected Bible text"
+    )
 
     return answer.rstrip() + (
         "\n\n> Note: I could not verify the following reference(s) in the "
-        f"KJV text: {labels}. Please check them directly in Scripture."
+        f"{source}: {labels}. Please check them directly in Scripture."
     )
