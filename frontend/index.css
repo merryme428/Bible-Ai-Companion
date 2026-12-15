@@ -483,26 +483,56 @@ body.ai-drawer-open {
     flex-shrink: 0;
 }
 
-.text-size-control::after {
-    content: "▾";
-    position: absolute;
-    right: 11px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--muted);
-    font-size: 0.72rem;
-    line-height: 1;
-    pointer-events: none;
-}
-
-.text-size-control:hover::after {
-    color: var(--accent);
-}
-
 .text-size-slot {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
+}
+
+.mobile-picker-toggle {
+    display: none;
+}
+
+.picker-panel {
+    position: absolute;
+    z-index: 40;
+    top: calc(100% + 6px);
+    left: 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.font-size-panel {
+    right: 0;
+    left: auto;
+    width: 224px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+}
+
+.font-size-option {
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 10px;
+}
+
+.font-size-option .translation-option-abbr {
+    min-width: 28px;
+    padding-top: 0;
+    text-align: center;
+    font-size: 0.9rem;
+}
+
+.font-size-option.is-selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
 }
 
 .mobile-brand {
@@ -536,18 +566,15 @@ body.ai-drawer-open {
 }
 
 .pill-select {
-    appearance: none;
-    -webkit-appearance: none;
     height: 38px;
-    min-width: 52px;
-    padding: 0 26px 0 14px;
+    min-width: 48px;
+    padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: 999px;
     background: var(--surface);
     color: var(--text);
     font-size: 0.8rem;
     font-weight: 600;
-    line-height: 1;
     cursor: pointer;
     transition: background-color 0.15s ease, border-color 0.15s ease,
                 color 0.15s ease;
@@ -1556,6 +1583,7 @@ html:not(.has-js) #boot-loading {
 }
 
 .devotional-page-controls {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -1564,8 +1592,8 @@ html:not(.has-js) #boot-loading {
 
 .devotional-page-controls .pill-select {
     height: 44px;
-    min-width: 56px;
-    padding: 0 28px 0 15px;
+    min-width: 54px;
+    padding: 0 14px;
     font-size: 0.84rem;
 }
 
@@ -1849,8 +1877,134 @@ html:not(.has-js) #boot-loading {
     cursor: pointer;
 }
 
+.book-field,
+.chapter-field,
 .translation-field {
     position: relative;
+}
+
+.picker-toggle {
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 42px;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.picker-toggle:hover,
+.picker-toggle[aria-expanded="true"] {
+    border-color: var(--accent);
+}
+
+.picker-toggle-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.picker-panel-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 2px 10px;
+    border-bottom: 1px solid var(--line);
+}
+
+.picker-panel-head strong {
+    color: var(--ink);
+    font-family: var(--font-serif);
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.picker-panel-head span {
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 500;
+}
+
+.book-option {
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    padding: 10px 12px;
+}
+
+.book-option.is-selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.book-option-name {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+.book-option.is-selected .book-option-name {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.book-option-meta {
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.chapter-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    max-height: 270px;
+    margin-top: 10px;
+    padding-right: 2px;
+    overflow-y: auto;
+}
+
+.chapter-option {
+    display: inline-grid;
+    place-items: center;
+    min-height: 42px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.chapter-option:hover,
+.chapter-option:focus-visible {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.chapter-option.is-selected {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
 }
 
 .translation-toggle {
@@ -2004,6 +2158,7 @@ html:not(.has-js) #boot-loading {
 }
 
 .reader-pager {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -3432,6 +3587,80 @@ html:not(.has-js) #boot-loading {
     }
 }
 
+@media (min-width: 769px) {
+    .book-panel,
+    .chapter-panel,
+    .font-size-panel {
+        display: none !important;
+    }
+}
+
+@media (max-width: 768px) {
+    .native-select-desktop {
+        display: none;
+    }
+
+    .mobile-picker-toggle {
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .picker-toggle.mobile-picker-toggle {
+        display: flex;
+    }
+
+    .book-panel,
+    .chapter-panel {
+        width: min(340px, 85vw);
+    }
+
+    .reader-pager .text-size-control,
+    .devotional-page-controls .text-size-control {
+        position: static;
+    }
+
+    .mobile-picker-toggle.pill-select {
+        justify-content: center;
+        gap: 6px;
+        padding: 0 14px;
+    }
+
+    .book-field .picker-toggle,
+    .chapter-field .picker-toggle {
+        min-width: 150px;
+    }
+
+    .mobile-picker-toggle.pill-select::after {
+        content: "▾";
+        color: var(--muted);
+        font-size: 0.72rem;
+        line-height: 1;
+    }
+
+    .mobile-picker-toggle.pill-select:hover::after,
+    .mobile-picker-toggle.pill-select[aria-expanded="true"]::after {
+        color: var(--accent);
+    }
+
+    .mobile-picker-toggle.pill-select[aria-expanded="true"] {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--accent);
+    }
+
+    .reader-pager .font-size-panel {
+        right: 0;
+        left: auto;
+        width: min(240px, 100%);
+    }
+
+    .devotional-page-controls .font-size-panel {
+        right: 0;
+        left: auto;
+        width: min(240px, 100%);
+    }
+}
+
 @media (max-width: 700px) {
     .continue-card {
         flex-wrap: wrap;
@@ -3505,6 +3734,12 @@ html:not(.has-js) #boot-loading {
         gap: 10px;
     }
 
+    .devotional-page-controls .font-size-panel {
+        left: 0;
+        right: auto;
+        width: min(240px, 100%);
+    }
+
     .section-heading {
         flex-direction: column;
         align-items: flex-start;
@@ -3546,9 +3781,23 @@ html:not(.has-js) #boot-loading {
         flex: 1;
     }
 
-    .select-field select {
+    .select-field select,
+    .book-field .picker-toggle,
+    .chapter-field .picker-toggle {
         min-width: 0;
         width: 100%;
+    }
+
+    .book-panel {
+        left: 0;
+        right: auto;
+        width: calc(200% + 12px);
+    }
+
+    .chapter-panel {
+        right: 0;
+        left: auto;
+        width: calc(200% + 12px);
     }
 
     .translation-field {
@@ -3580,7 +3829,7 @@ html:not(.has-js) #boot-loading {
     .reader-pager .pill-select {
         height: 42px;
         min-width: 56px;
-        padding: 0 28px 0 15px;
+        padding: 0 14px;
         font-size: 0.84rem;
     }
 

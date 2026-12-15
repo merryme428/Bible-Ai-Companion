@@ -178,11 +178,71 @@
     <div id="text-size-dock" hidden>
         <div class="text-size-control" data-text-size-control>
             <label class="visually-hidden" for="font-size">Reading text size</label>
-            <select id="font-size" class="pill-select" title="Reading text size">
+            <select id="font-size" class="pill-select native-select-desktop" title="Reading text size">
                 <option value="small">S</option>
                 <option value="medium">M</option>
                 <option value="large">L</option>
             </select>
+
+            <button
+                type="button"
+                id="font-size-toggle"
+                class="pill-select mobile-picker-toggle"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                aria-label="Reading text size"
+                title="Reading text size"
+            >
+                <span id="font-size-toggle-label">M</span>
+            </button>
+
+            <div
+                id="font-size-panel"
+                class="picker-panel font-size-panel"
+                role="listbox"
+                aria-label="Reading text size"
+                hidden
+            >
+                <button
+                    type="button"
+                    class="translation-option font-size-option"
+                    role="option"
+                    data-font-size-option="small"
+                    aria-selected="false"
+                >
+                    <span class="translation-option-abbr">S</span>
+                    <span class="translation-option-info">
+                        <strong>Small</strong>
+                        <span>Compact reading text</span>
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    class="translation-option font-size-option is-selected"
+                    role="option"
+                    data-font-size-option="medium"
+                    aria-selected="true"
+                >
+                    <span class="translation-option-abbr">M</span>
+                    <span class="translation-option-info">
+                        <strong>Medium</strong>
+                        <span>Balanced default text</span>
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    class="translation-option font-size-option"
+                    role="option"
+                    data-font-size-option="large"
+                    aria-selected="false"
+                >
+                    <span class="translation-option-abbr">L</span>
+                    <span class="translation-option-info">
+                        <strong>Large</strong>
+                        <span>Comfortable larger text</span>
+                    </span>
+                </button>
+            </div>
         </div>
     </div>
 

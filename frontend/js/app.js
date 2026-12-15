@@ -51,9 +51,33 @@ const root = document.documentElement;
 const view = document.getElementById("view");
 const textSizeDock = document.getElementById("text-size-dock");
 const textSizeControl = document.querySelector("[data-text-size-control]");
+const textSizeToggle = document.getElementById("font-size-toggle");
+const textSizeToggleLabel = document.getElementById("font-size-toggle-label");
+const textSizePanel = document.getElementById("font-size-panel");
 const mobileNavQuery = window.matchMedia("(max-width: 1180px)");
+const mobilePickerQuery = window.matchMedia("(max-width: 768px)");
+
+const FONT_SIZE_SHORT_LABELS = {
+    small: "S",
+    medium: "M",
+    large: "L",
+};
+
+function setTextSizePanelOpen(open) {
+    if (!textSizePanel || !textSizeToggle) {
+        return;
+    }
+
+    textSizePanel.hidden = !open;
+    textSizeToggle.setAttribute("aria-expanded", String(open));
+}
+
+function closeTextSizePanel() {
+    setTextSizePanelOpen(false);
+}
 
 function parkTextSizeControl() {
+    closeTextSizePanel();
     if (textSizeControl && textSizeDock && textSizeControl.parentElement !== textSizeDock) {
         textSizeDock.appendChild(textSizeControl);
     }
@@ -64,6 +88,7 @@ function mountTextSizeControl(slot) {
         return;
     }
 
+    closeTextSizePanel();
     if (slot) {
         slot.appendChild(textSizeControl);
         syncShellControls();
@@ -169,6 +194,7 @@ async function renderRoute() {
         sessionReady,
         mountTextSizeControl,
         parkTextSizeControl,
+        closeTextSizePanel,
     };
 
     const renderer = VIEWS[route.name] || VIEWS.home;
@@ -346,6 +372,18 @@ function bindNavigationDrawer() {
     } else {
         mobileNavQuery.addListener(syncResponsiveChrome);
     }
+
+    const closePickerOnDesktop = () => {
+        if (!mobilePickerQuery.matches) {
+            closeTextSizePanel();
+        }
+    };
+
+    if (typeof mobilePickerQuery.addEventListener === "function") {
+        mobilePickerQuery.addEventListener("change", closePickerOnDesktop);
+    } else {
+        mobilePickerQuery.addListener(closePickerOnDesktop);
+    }
 }
 
 function syncShellControls() {
@@ -363,14 +401,28 @@ function syncShellControls() {
         toggle.setAttribute("title", label);
     }
 
+    const fontSize = ["small", "medium", "large"].includes(
+        document.documentElement.dataset.fontSize,
+    )
+        ? document.documentElement.dataset.fontSize
+        : "medium";
+
     const fontSelect = document.getElementById("font-size");
 
     if (fontSelect) {
-        fontSelect.value = ["small", "medium", "large"].includes(
-            document.documentElement.dataset.fontSize,
-        )
-            ? document.documentElement.dataset.fontSize
-            : "medium";
+        fontSelect.value = fontSize;
+    }
+
+    if (textSizeToggleLabel) {
+        textSizeToggleLabel.textContent = FONT_SIZE_SHORT_LABELS[fontSize] || "M";
+    }
+
+    if (textSizePanel) {
+        textSizePanel.querySelectorAll("[data-font-size-option]").forEach((option) => {
+            const selected = option.dataset.fontSizeOption === fontSize;
+            option.classList.toggle("is-selected", selected);
+            option.setAttribute("aria-selected", String(selected));
+        });
     }
 }
 
@@ -454,6 +506,36 @@ function bindShell() {
 
     document.getElementById("font-size")?.addEventListener("change", (event) => {
         setFontSize(event.target.value);
+    });
+
+    textSizeToggle?.addEventListener("click", (event) => {
+        event.stopPropagation();
+        setTextSizePanelOpen(textSizePanel?.hidden ?? false);
+    });
+
+    textSizePanel?.addEventListener("click", (event) => {
+        const option = event.target.closest("[data-font-size-option]");
+        if (!option) {
+            return;
+        }
+        const nextSize = option.dataset.fontSizeOption;
+        closeTextSizePanel();
+        if (nextSize) {
+            setFontSize(nextSize);
+        }
+    });
+
+    document.addEventListener("click", (event) => {
+        if (textSizePanel && !textSizePanel.hidden && !event.target.closest("[data-text-size-control]")) {
+            closeTextSizePanel();
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && textSizePanel && !textSizePanel.hidden) {
+            closeTextSizePanel();
+            textSizeToggle?.focus();
+        }
     });
 
     document.addEventListener("sheeps:preferences", (event) => {

@@ -275,15 +275,70 @@ export default async function renderReader(root, ctx, route) {
 
         <div class="reader-toolbar">
             <div class="reader-selects">
-                <label class="select-field">
-                    <span>Book</span>
-                    <select id="reader-book">${bookOptions(books, book.id)}</select>
-                </label>
+                <div class="select-field book-field">
+                    <label for="reader-book" id="book-field-label">Book</label>
+                    <select id="reader-book" class="native-select-desktop">${bookOptions(books, book.id)}</select>
+                    <button
+                        type="button"
+                        class="picker-toggle mobile-picker-toggle"
+                        id="book-toggle"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-labelledby="book-field-label book-toggle"
+                    >
+                        <span class="picker-toggle-label">${escapeHtml(book.name)}</span>
+                        <span class="translation-toggle-caret" aria-hidden="true">▾</span>
+                    </button>
 
-                <label class="select-field">
-                    <span>Chapter</span>
-                    <select id="reader-chapter">${chapterOptions(book, chapter)}</select>
-                </label>
+                    <div class="picker-panel book-panel" id="book-panel" hidden>
+                        <label class="translation-search-field">
+                            <span class="visually-hidden">Search Bible books</span>
+                            <input
+                                type="search"
+                                id="book-search"
+                                placeholder="Search books…"
+                                autocomplete="off"
+                            >
+                        </label>
+
+                        <div
+                            class="translation-options picker-options"
+                            id="book-options"
+                            role="listbox"
+                            aria-label="Bible books"
+                        ></div>
+                    </div>
+                </div>
+
+                <div class="select-field chapter-field">
+                    <label for="reader-chapter" id="chapter-field-label">Chapter</label>
+                    <select id="reader-chapter" class="native-select-desktop">${chapterOptions(book, chapter)}</select>
+                    <button
+                        type="button"
+                        class="picker-toggle mobile-picker-toggle"
+                        id="chapter-toggle"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-labelledby="chapter-field-label chapter-toggle"
+                    >
+                        <span class="picker-toggle-label">${chapter}</span>
+                        <span class="translation-toggle-caret" aria-hidden="true">▾</span>
+                    </button>
+
+                    <div class="picker-panel chapter-panel" id="chapter-panel" hidden>
+                        <div class="picker-panel-head">
+                            <strong>${escapeHtml(book.name)}</strong>
+                            <span>${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"}</span>
+                        </div>
+
+                        <div
+                            class="chapter-grid"
+                            id="chapter-options"
+                            role="listbox"
+                            aria-label="Chapters in ${escapeHtml(book.name)}"
+                        ></div>
+                    </div>
+                </div>
 
                 <div class="select-field translation-field">
                     <span id="translation-field-label">Translation</span>
@@ -398,6 +453,13 @@ export default async function renderReader(root, ctx, route) {
 
     const bookSelect = document.getElementById("reader-book");
     const chapterSelect = document.getElementById("reader-chapter");
+    const bookToggle = document.getElementById("book-toggle");
+    const bookPanel = document.getElementById("book-panel");
+    const bookSearch = document.getElementById("book-search");
+    const bookOptionsList = document.getElementById("book-options");
+    const chapterToggle = document.getElementById("chapter-toggle");
+    const chapterPanel = document.getElementById("chapter-panel");
+    const chapterOptionsGrid = document.getElementById("chapter-options");
     const prevButton = document.getElementById("reader-prev");
     const nextButton = document.getElementById("reader-next");
 
@@ -411,6 +473,118 @@ export default async function renderReader(root, ctx, route) {
         search: "",
         language: "",
     };
+
+    let bookQuery = "";
+
+    function closeReaderPanels(except = null) {
+        if (except !== "book" && bookPanel && !bookPanel.hidden) {
+            bookPanel.hidden = true;
+            bookToggle?.setAttribute("aria-expanded", "false");
+        }
+
+        if (except !== "chapter" && chapterPanel && !chapterPanel.hidden) {
+            chapterPanel.hidden = true;
+            chapterToggle?.setAttribute("aria-expanded", "false");
+        }
+
+        if (except !== "translation" && translationPanel && !translationPanel.hidden) {
+            translationPanel.hidden = true;
+            translationToggle?.setAttribute("aria-expanded", "false");
+        }
+    }
+
+    function renderBookOptions() {
+        const query = bookQuery.trim().toLowerCase();
+        const matches = query
+            ? books.filter((item) => [
+                item.name,
+                item.commonName,
+                item.title,
+                item.id,
+            ].some((value) => String(value || "").toLowerCase().includes(query)))
+            : books;
+
+        if (!matches.length) {
+            bookOptionsList.innerHTML = '<p class="translation-empty">No books match your search.</p>';
+            return;
+        }
+
+        bookOptionsList.innerHTML = matches
+            .map((item) => {
+                const selected = item.id === book.id;
+                const chaptersCount = Math.max(1, Number(item.numberOfChapters) || 1);
+
+                return `
+                    <button
+                        type="button"
+                        class="translation-option book-option${selected ? " is-selected" : ""}"
+                        role="option"
+                        aria-selected="${selected ? "true" : "false"}"
+                        data-book-id="${escapeHtml(item.id)}"
+                    >
+                        <span class="book-option-name">${escapeHtml(item.name)}</span>
+                        <span class="book-option-meta">${chaptersCount} ch</span>
+                    </button>
+                `;
+            })
+            .join("");
+    }
+
+    function renderChapterOptions() {
+        const items = [];
+
+        for (let num = 1; num <= totalChapters; num += 1) {
+            const selected = num === chapter;
+            items.push(`
+                <button
+                    type="button"
+                    class="chapter-option${selected ? " is-selected" : ""}"
+                    role="option"
+                    aria-selected="${selected ? "true" : "false"}"
+                    data-chapter-num="${num}"
+                >${num}</button>
+            `);
+        }
+
+        chapterOptionsGrid.innerHTML = items.join("");
+    }
+
+    function setBookPanelOpen(open) {
+        if (open) {
+            closeReaderPanels("book");
+            ctx.closeTextSizePanel?.();
+        }
+
+        bookPanel.hidden = !open;
+        bookToggle.setAttribute("aria-expanded", String(open));
+
+        if (open) {
+            bookQuery = "";
+            bookSearch.value = "";
+            renderBookOptions();
+            bookPanel.querySelector(".book-option.is-selected")?.scrollIntoView({
+                block: "nearest",
+            });
+            bookSearch.focus();
+        }
+    }
+
+    function setChapterPanelOpen(open) {
+        if (open) {
+            closeReaderPanels("chapter");
+            ctx.closeTextSizePanel?.();
+        }
+
+        chapterPanel.hidden = !open;
+        chapterToggle.setAttribute("aria-expanded", String(open));
+
+        if (open) {
+            renderChapterOptions();
+            chapterPanel.querySelector(".chapter-option.is-selected")?.scrollIntoView({
+                block: "nearest",
+            });
+        }
+    }
 
     function translationMatches(item) {
         if (translationFilter.language && item.language !== translationFilter.language) {
@@ -472,6 +646,11 @@ export default async function renderReader(root, ctx, route) {
     }
 
     function setTranslationPanelOpen(open) {
+        if (open) {
+            closeReaderPanels("translation");
+            ctx.closeTextSizePanel?.();
+        }
+
         translationPanel.hidden = !open;
         translationToggle.setAttribute("aria-expanded", String(open));
 
@@ -498,6 +677,43 @@ export default async function renderReader(root, ctx, route) {
         ctx.navigate(readHref(book.id, chapter, translationId));
     }
 
+    bookToggle.onclick = () => {
+        setBookPanelOpen(bookPanel.hidden);
+    };
+
+    bookSearch.addEventListener("input", () => {
+        bookQuery = bookSearch.value;
+        renderBookOptions();
+    });
+
+    bookOptionsList.addEventListener("click", (event) => {
+        const option = event.target.closest("[data-book-id]");
+
+        if (option) {
+            const nextBookId = option.dataset.bookId;
+            setBookPanelOpen(false);
+            if (nextBookId && nextBookId !== book.id) {
+                ctx.navigate(readHref(nextBookId, 1, translation.id));
+            }
+        }
+    });
+
+    chapterToggle.onclick = () => {
+        setChapterPanelOpen(chapterPanel.hidden);
+    };
+
+    chapterOptionsGrid.addEventListener("click", (event) => {
+        const option = event.target.closest("[data-chapter-num]");
+
+        if (option) {
+            const nextChapter = Number(option.dataset.chapterNum);
+            setChapterPanelOpen(false);
+            if (nextChapter && nextChapter !== chapter) {
+                ctx.navigate(readHref(book.id, nextChapter, translation.id));
+            }
+        }
+    });
+
     translationToggle.onclick = () => {
         setTranslationPanelOpen(translationPanel.hidden);
     };
@@ -521,6 +737,14 @@ export default async function renderReader(root, ctx, route) {
     });
 
     const onDocumentClick = (event) => {
+        if (!bookPanel.hidden && !event.target.closest(".book-field")) {
+            setBookPanelOpen(false);
+        }
+
+        if (!chapterPanel.hidden && !event.target.closest(".chapter-field")) {
+            setChapterPanelOpen(false);
+        }
+
         if (
             !translationPanel.hidden
             && !event.target.closest(".translation-field")
@@ -931,6 +1155,16 @@ export default async function renderReader(root, ctx, route) {
         if (event.key === "Escape") {
             if (!actions.hidden) {
                 closeActions();
+            }
+
+            if (!bookPanel.hidden) {
+                setBookPanelOpen(false);
+                bookToggle.focus();
+            }
+
+            if (!chapterPanel.hidden) {
+                setChapterPanelOpen(false);
+                chapterToggle.focus();
             }
 
             if (!translationPanel.hidden) {
