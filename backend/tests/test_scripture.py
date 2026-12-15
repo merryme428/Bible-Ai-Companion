@@ -451,7 +451,7 @@ class PromptTests(unittest.TestCase):
     def test_missing_scripture_is_explained(self):
         instruction = build_chat_system_instruction([])
 
-        self.assertIn("No Scripture passage was retrieved", instruction)
+        self.assertIn("No APP-PROVIDED SCRIPTURE block is available", instruction)
 
 
 class HistoryTests(unittest.TestCase):

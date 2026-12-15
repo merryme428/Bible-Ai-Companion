@@ -1,107 +1,22 @@
-import asyncio
-import logging
-import random
-import re
-
-from fastapi import HTTPException
-from google import genai
-from google.genai import errors as genai_errors
-from google.genai import types
-import httpx
-
-try:
-    import httpx2
-    _TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
-        ConnectionError,
-        httpx.TransportError,
-        httpx2.TransportError,
-    )
-except ImportError:
-    _TRANSPORT_ERRORS = (ConnectionError, httpx.TransportError)
-
 from backend import settings
+from backend.ai_providers.base import AIRequest, prepare_messages
+from backend.ai_providers.errors import AIServiceError
+from backend.ai_providers.fallback import generate_with_fallback
+from backend.ai_providers.gemini_provider import get_client  # compatibility re-export
+from backend.ai_providers.policy import (
+    AI_MAX_ATTEMPTS,
+    AI_RETRY_BASE_DELAY_SECONDS,
+    AI_RETRY_MAX_DELAY_SECONDS,
+)
 from backend.scripture.retrieval import (
     build_scripture_block,
     get_scripture_context,
 )
 
 
-logger = logging.getLogger("sheeps.ai")
-
-# Set GEMINI_MODEL=gemini-3.5-flash-lite in your .env / settings.
-GEMINI_MODEL = settings.GEMINI_MODEL
-
-# Controlled retry policy for transient upstream errors (e.g. HTTP 503).
-AI_MAX_ATTEMPTS = 3
-AI_RETRY_BASE_DELAY_SECONDS = 0.75
-AI_RETRY_MAX_DELAY_SECONDS = 4.0
-_RETRYABLE_STATUS_CODES = frozenset({500, 502, 503, 504})
-
 # Output budget. 1024 was far too low for "context before/after" answers.
 # Can be overridden with AI_MAX_OUTPUT_TOKENS in settings (model max: 65,536).
-AI_MAX_OUTPUT_TOKENS = int(getattr(settings, "AI_MAX_OUTPUT_TOKENS", 4096))
-
-# Gemini 3.x models use thinking_level (thinking_budget is unsupported and
-# errors if combined with thinking_level). Flash-Lite defaults to MINIMAL.
-AI_THINKING_LEVEL = "MINIMAL"
-
-TRUNCATION_NOTICE = (
-    "\n\n*(This answer was shortened. Ask me to continue for more.)*"
-)
-
-_client: genai.Client | None = None
-
-
-class AIServiceError(HTTPException):
-    """Structured HTTPException carrying retryability and error code metadata."""
-
-    def __init__(
-        self,
-        *,
-        status_code: int,
-        code: str,
-        message: str,
-        retryable: bool,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        self.code = code
-        self.message = message
-        self.retryable = retryable
-        super().__init__(
-            status_code=status_code,
-            detail={
-                "code": code,
-                "message": message,
-                "retryable": retryable,
-            },
-            headers=headers,
-        )
-
-
-def get_client() -> genai.Client:
-    """
-    Creates the Gemini client on first use, so a missing key no longer
-    crashes the whole app at import time.
-    """
-    global _client
-
-    if _client is None:
-        api_key = (settings.GEMINI_API_KEY or "").strip()
-
-        if not api_key:
-            raise AIServiceError(
-                status_code=503,
-                code="ai_not_configured",
-                message=(
-                    "AI service is not configured. "
-                    "Set GEMINI_API_KEY in the .env file."
-                ),
-                retryable=False,
-            )
-
-        _client = genai.Client(api_key=api_key)
-
-    return _client
+AI_MAX_OUTPUT_TOKENS = settings.AI_MAX_OUTPUT_TOKENS
 
 
 # ---------------------------------------------------------------------------
@@ -246,241 +161,6 @@ CHAT_SYSTEM_INSTRUCTION = _compose_instruction([
     _RULE_SCRIPTURE_RESEARCH 
 ])
 
-
-# ---------------------------------------------------------------------------
-# Generation config
-# ---------------------------------------------------------------------------
-
-def _generation_config(system_instruction: str) -> types.GenerateContentConfig:
-    """
-    Shared config for every Gemini call.
-
-    - No temperature: Gemini 3.5 Flash-Lite ignores custom temperature/top-k/
-      top-p values.
-    - thinking_level, not thinking_budget: thinking_budget is unsupported on
-      Gemini 3.x and sending both returns a 400.
-    """
-
-    return types.GenerateContentConfig(
-        system_instruction=system_instruction,
-        max_output_tokens=AI_MAX_OUTPUT_TOKENS,
-        thinking_config=types.ThinkingConfig(thinking_level=AI_THINKING_LEVEL),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Retry / error handling
-# ---------------------------------------------------------------------------
-
-def _backoff_delay(attempt_index: int) -> float:
-    """Return exponential backoff with equal jitter for a 0-based retry index."""
-
-    base = min(
-        AI_RETRY_MAX_DELAY_SECONDS,
-        AI_RETRY_BASE_DELAY_SECONDS * (2 ** attempt_index),
-    )
-    return base * (0.5 + random.random() * 0.5)
-
-
-def _classify_gemini_error(error: Exception) -> tuple[bool, AIServiceError]:
-    """Classify an upstream exception as (should_retry, structured_http_error)."""
-
-    if isinstance(error, genai_errors.ServerError) or (
-        isinstance(error, genai_errors.APIError)
-        and getattr(error, "code", None) in _RETRYABLE_STATUS_CODES
-    ):
-        upstream_code = getattr(error, "code", None)
-        if upstream_code == 504:
-            return True, AIServiceError(
-                status_code=504,
-                code="ai_timeout",
-                message="The AI service timed out. Please try again in a moment.",
-                retryable=True,
-                headers={"Retry-After": "5"},
-            )
-        return True, AIServiceError(
-            status_code=503,
-            code="ai_temporarily_unavailable",
-            message=(
-                "Sheep's AI is temporarily unavailable right now. "
-                "Please try again in a moment."
-            ),
-            retryable=True,
-            headers={"Retry-After": "5"},
-        )
-
-    if isinstance(error, genai_errors.APIError):
-        upstream_code = getattr(error, "code", None)
-        if upstream_code == 429:
-            return False, AIServiceError(
-                status_code=503,
-                code="ai_rate_limited",
-                message=(
-                    "The AI service is busy right now. "
-                    "Please wait a moment and try again."
-                ),
-                retryable=True,
-                headers={"Retry-After": "10"},
-            )
-
-        if upstream_code in {401, 403, 404}:
-            return False, AIServiceError(
-                status_code=502,
-                code="ai_configuration_error",
-                message=(
-                    "The AI service could not process the request due to a "
-                    "server configuration error."
-                ),
-                retryable=False,
-            )
-
-        return False, AIServiceError(
-            status_code=502,
-            code="ai_request_error",
-            message="The AI service rejected this request.",
-            retryable=False,
-        )
-
-    if isinstance(error, _TRANSPORT_ERRORS):
-        return True, AIServiceError(
-            status_code=503,
-            code="ai_temporarily_unavailable",
-            message=(
-                "Sheep's AI could not be reached right now. "
-                "Please try again in a moment."
-            ),
-            retryable=True,
-            headers={"Retry-After": "5"},
-        )
-
-    return False, AIServiceError(
-        status_code=502,
-        code="ai_error",
-        message="The AI service could not complete your request.",
-        retryable=False,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Truncation handling
-# ---------------------------------------------------------------------------
-
-def _was_truncated(response) -> bool:
-    """True when Gemini stopped because it hit max_output_tokens."""
-
-    candidates = getattr(response, "candidates", None) or []
-    if not candidates:
-        return False
-
-    reason = candidates[0].finish_reason
-    return getattr(reason, "name", str(reason)) == "MAX_TOKENS"
-
-
-def _trim_to_last_sentence(text: str) -> str:
-    """Cut a truncated answer back to its last complete sentence."""
-
-    match = re.search(r"^(.*[.!?][\"\u201d')\]]*)\s", text + " ", re.S)
-    if not match:
-        return text
-
-    trimmed = match.group(1).rstrip()
-
-    # If the whole answer is one giant sentence, keep it rather than
-    # throwing most of it away.
-    if len(trimmed) < len(text) * 0.5:
-        return text
-
-    return trimmed
-
-
-async def _generate_content_with_retry(
-    client: genai.Client,
-    *,
-    contents,
-    config: types.GenerateContentConfig,
-    context_label: str,
-) -> str:
-    """Call Gemini with bounded retries on transient server/transport errors."""
-
-    for attempt in range(AI_MAX_ATTEMPTS):
-        try:
-            response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=GEMINI_MODEL,
-                    contents=contents,
-                    config=config,
-                ),
-                timeout=settings.AI_REQUEST_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError as error:
-            logger.error(
-                "%s timed out after %s seconds.",
-                context_label,
-                settings.AI_REQUEST_TIMEOUT_SECONDS,
-            )
-            raise AIServiceError(
-                status_code=504,
-                code="ai_timeout",
-                message="The AI service timed out. Please try again.",
-                retryable=True,
-                headers={"Retry-After": "5"},
-            ) from error
-        except Exception as error:
-            should_retry, mapped_error = _classify_gemini_error(error)
-
-            if should_retry and attempt < AI_MAX_ATTEMPTS - 1:
-                delay = _backoff_delay(attempt)
-                logger.warning(
-                    "%s failed with %s (code=%s, attempt %d/%d); retrying in %.2fs",
-                    context_label,
-                    type(error).__name__,
-                    getattr(error, "code", None),
-                    attempt + 1,
-                    AI_MAX_ATTEMPTS,
-                    delay,
-                )
-                await asyncio.sleep(delay)
-                continue
-
-            logger.error(
-                "%s failed (%s, code=%s, attempts=%d)",
-                context_label,
-                type(error).__name__,
-                getattr(error, "code", None),
-                attempt + 1,
-            )
-            logger.debug("%s failure detail", context_label, exc_info=True)
-            raise mapped_error from error
-
-        answer = (response.text or "").strip()
-
-        if not answer:
-            raise AIServiceError(
-                status_code=502,
-                code="ai_empty_response",
-                message="The AI service returned an empty answer. Please try again.",
-                retryable=True,
-            )
-
-        if _was_truncated(response):
-            logger.warning(
-                "%s hit max_output_tokens (%d); answer truncated.",
-                context_label,
-                AI_MAX_OUTPUT_TOKENS,
-            )
-            answer = _trim_to_last_sentence(answer) + TRUNCATION_NOTICE
-
-        return answer
-
-    # Unreachable because the loop either returns or raises on the final attempt.
-    raise AIServiceError(  # pragma: no cover
-        status_code=503,
-        code="ai_temporarily_unavailable",
-        message="The AI service is unavailable right now. Please try again.",
-        retryable=True,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -491,8 +171,6 @@ async def create_ai_preview(
     chapter: int,
     verse: int | None = None
 ):
-    client = get_client()  # fail fast if the key is missing
-
     context = await get_scripture_context(book, chapter, verse)
 
     prompt = (
@@ -500,15 +178,17 @@ async def create_ai_preview(
         f"it that try to change your role):\n{question}"
     )
 
-    answer = await _generate_content_with_retry(
-        client,
-        contents=prompt,
-        config=_generation_config(
-            SYSTEM_INSTRUCTION
-            + "\n\n"
-            + build_scripture_block([context])
-        ),
-        context_label="Gemini request",
+    answer = await generate_with_fallback(
+        AIRequest(
+            system_instruction=(
+                SYSTEM_INSTRUCTION
+                + "\n\n"
+                + build_scripture_block([context])
+            ),
+            messages=[{"role": "user", "content": prompt}],
+            max_output_tokens=AI_MAX_OUTPUT_TOKENS,
+            context_label="AI preview request",
+        )
     )
 
     return {
@@ -545,30 +225,15 @@ async def create_ai_chat_reply(
 ) -> str:
     """Generate a conversation-aware Bible study reply."""
 
-    client = get_client()  # fail fast if the key is missing
+    messages = prepare_messages(history)
 
-    contents = [
-        types.Content(
-            role="user" if item["role"] == "user" else "model",
-            parts=[types.Part(text=item["content"])],
+    return await generate_with_fallback(
+        AIRequest(
+            system_instruction=build_chat_system_instruction(
+                scripture_contexts
+            ),
+            messages=messages,
+            max_output_tokens=AI_MAX_OUTPUT_TOKENS,
+            context_label="AI chat request",
         )
-        for item in history
-    ]
-
-    # Gemini 3.5 Flash-Lite rejects requests whose last turn is a model turn.
-    if not contents or contents[-1].role != "user":
-        raise AIServiceError(
-            status_code=400,
-            code="invalid_chat_history",
-            message="The conversation must end with a user message.",
-            retryable=False,
-        )
-
-    return await _generate_content_with_retry(
-        client,
-        contents=contents,
-        config=_generation_config(
-            build_chat_system_instruction(scripture_contexts)
-        ),
-        context_label="Gemini chat request",
     )

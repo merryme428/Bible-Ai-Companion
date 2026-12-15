@@ -118,8 +118,29 @@ WORKERS = _env_int("WORKERS", 1, minimum=1)
 
 GEMINI_API_KEY = _env("GEMINI_API_KEY")
 GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
+# First fallback: Groq (official async SDK).
+GROQ_API_KEY = _env("GROQ_API_KEY")
+GROQ_MODEL = _env("GROQ_MODEL", "openai/gpt-oss-120b")
+GROQ_BASE_URL = _env("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+
+# Second fallback: OpenRouter (OpenAI-compatible API).
+OPENROUTER_API_KEY = _env("OPENROUTER_API_KEY")
+OPENROUTER_MODEL = _env("OPENROUTER_MODEL", "openrouter/free")
+OPENROUTER_BASE_URL = _env(
+    "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+)
+# Optional attribution headers; they never contain secrets.
+OPENROUTER_SITE_URL = _env("OPENROUTER_SITE_URL") or None
+OPENROUTER_APP_NAME = _env(
+    "OPENROUTER_APP_NAME", "Sheep's Bible AI Companion"
+)
+
 AI_REQUEST_TIMEOUT_SECONDS = _env_int(
     "AI_REQUEST_TIMEOUT_SECONDS", 30, minimum=1
+)
+AI_MAX_OUTPUT_TOKENS = _env_int(
+    "AI_MAX_OUTPUT_TOKENS", 4096, minimum=1
 )
 
 
@@ -266,6 +287,36 @@ RATE_LIMIT_PREFERENCES_UPDATE_PER_MIN = _env_int(
 # Startup validation
 # ---------------------------------------------------------------------------
 
+def _ai_provider_warnings() -> list[str]:
+    """Warn about missing providers without ever exposing key values."""
+
+    warnings: list[str] = []
+
+    if not GEMINI_API_KEY:
+        warnings.append(
+            "GEMINI_API_KEY is not set; the Gemini primary provider is "
+            "unavailable."
+        )
+
+    if not GROQ_API_KEY:
+        warnings.append(
+            "GROQ_API_KEY is not set; the Groq fallback is unavailable."
+        )
+
+    if not OPENROUTER_API_KEY:
+        warnings.append(
+            "OPENROUTER_API_KEY is not set; the OpenRouter fallback is "
+            "unavailable."
+        )
+
+    if not any((GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY)):
+        warnings.append(
+            "No AI provider API key is set; AI endpoints will return 503."
+        )
+
+    return warnings
+
+
 def validate_settings() -> list[str]:
     """Validate the configuration and return non-fatal warnings.
 
@@ -276,10 +327,7 @@ def validate_settings() -> list[str]:
     warnings: list[str] = []
 
     if not IS_PRODUCTION:
-        if not GEMINI_API_KEY:
-            warnings.append(
-                "GEMINI_API_KEY is not set; AI endpoints will return 503."
-            )
+        warnings.extend(_ai_provider_warnings())
         return warnings
 
     if _env_bool("DEBUG", False):
@@ -304,10 +352,7 @@ def validate_settings() -> list[str]:
     if ENABLE_DOCS:
         errors.append("ENABLE_DOCS must be false in production.")
 
-    if not GEMINI_API_KEY:
-        warnings.append(
-            "GEMINI_API_KEY is not set; AI endpoints will return 503."
-        )
+    warnings.extend(_ai_provider_warnings())
 
     if not ALLOWED_ORIGINS:
         warnings.append(

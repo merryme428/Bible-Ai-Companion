@@ -188,10 +188,15 @@ async def _generate_and_persist_reply(
                 "AI reply generation failed (%s)",
                 type(error).__name__,
             )
-            logger.debug(
-                "AI reply generation failure detail",
-                exc_info=True,
-            )
+
+            # Provider exceptions can echo request metadata; keep their raw
+            # tracebacks out of application logs. Non-provider errors (for
+            # example a database failure) still get full debug detail.
+            if not isinstance(error, AIServiceError):
+                logger.debug(
+                    "AI reply generation failure detail",
+                    exc_info=True,
+                )
 
             raise _build_generation_http_error(
                 error,

@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
 
-from backend import ai_service
+from backend import ai_service, settings
+from backend.ai_providers import gemini_provider, groq_provider, openrouter_provider
+from backend.ai_providers.base import SAFE_REFUSAL_MESSAGE
 from backend.ai_assistant.messages.create_message import (
     ai_question_limit,
     user_message_creation_limit,
@@ -23,6 +26,17 @@ from backend.ai_assistant.messages.create_message import (
 from backend.guest_sessions.guest_service import get_current_guest
 from backend.main import app
 from database.db_connection import get_db
+
+
+@contextmanager
+def _without_fallback_keys():
+    """Keep Gemini-only tests offline even when .env has fallback keys."""
+
+    with (
+        patch.object(settings, "GROQ_API_KEY", ""),
+        patch.object(settings, "OPENROUTER_API_KEY", ""),
+    ):
+        yield
 
 
 class _FakeResult:
@@ -183,8 +197,9 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
         client, generate = self._mock_client([SimpleNamespace(text="Grace and peace.")])
 
         with (
-            patch.object(ai_service, "get_client", return_value=client),
-            patch.object(ai_service.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
+            _without_fallback_keys(),
+            patch.object(gemini_provider, "get_client", return_value=client),
+            patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
         ):
             reply = await ai_service.create_ai_chat_reply(
                 [{"role": "user", "content": "Explain John 3:16."}]
@@ -201,8 +216,9 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
         ])
 
         with (
-            patch.object(ai_service, "get_client", return_value=client),
-            patch.object(ai_service.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
+            _without_fallback_keys(),
+            patch.object(gemini_provider, "get_client", return_value=client),
+            patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
         ):
             reply = await ai_service.create_ai_chat_reply(
                 [{"role": "user", "content": "What is faith?"}]
@@ -223,8 +239,9 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
         ])
 
         with (
-            patch.object(ai_service, "get_client", return_value=client),
-            patch.object(ai_service.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
+            _without_fallback_keys(),
+            patch.object(gemini_provider, "get_client", return_value=client),
+            patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
         ):
             with self.assertRaises(ai_service.AIServiceError) as ctx:
                 await ai_service.create_ai_chat_reply(
@@ -242,8 +259,9 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
             client, generate = self._mock_client([_client_error(code)])
 
             with (
-                patch.object(ai_service, "get_client", return_value=client),
-                patch.object(ai_service.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
+                _without_fallback_keys(),
+                patch.object(gemini_provider, "get_client", return_value=client),
+                patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
             ):
                 with self.assertRaises(ai_service.AIServiceError) as ctx:
                     await ai_service.create_ai_chat_reply(
@@ -253,6 +271,58 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(generate.await_count, 1)
             sleep_mock.assert_not_awaited()
             self.assertFalse(ctx.exception.detail["retryable"])
+
+    async def test_no_repeated_gemini_retries_when_fallback_is_configured(self):
+        client, generate = self._mock_client([_server_error(503)])
+        groq = AsyncMock(return_value="Groq answer.")
+        openrouter = AsyncMock()
+
+        with (
+            patch.object(settings, "GROQ_API_KEY", "test-groq-key"),
+            patch.object(settings, "OPENROUTER_API_KEY", ""),
+            patch.object(gemini_provider, "get_client", return_value=client),
+            patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
+            patch.object(groq_provider, "generate", new=groq),
+            patch.object(openrouter_provider, "generate", new=openrouter),
+        ):
+            reply = await ai_service.create_ai_chat_reply(
+                [{"role": "user", "content": "Explain Psalm 23."}]
+            )
+
+        self.assertEqual(reply, "Groq answer.")
+        self.assertEqual(generate.await_count, 1)
+        sleep_mock.assert_not_awaited()
+        self.assertEqual(groq.await_count, 1)
+        openrouter.assert_not_awaited()
+
+    async def test_policy_block_returns_refusal_without_fallback(self):
+        response = SimpleNamespace(
+            text="",
+            candidates=[
+                SimpleNamespace(
+                    finish_reason=SimpleNamespace(name="SAFETY")
+                )
+            ],
+        )
+        client, generate = self._mock_client([response])
+        groq = AsyncMock()
+        openrouter = AsyncMock()
+
+        with (
+            patch.object(settings, "GROQ_API_KEY", "test-groq-key"),
+            patch.object(settings, "OPENROUTER_API_KEY", ""),
+            patch.object(gemini_provider, "get_client", return_value=client),
+            patch.object(groq_provider, "generate", new=groq),
+            patch.object(openrouter_provider, "generate", new=openrouter),
+        ):
+            reply = await ai_service.create_ai_chat_reply(
+                [{"role": "user", "content": "Unrelated request."}]
+            )
+
+        self.assertEqual(reply, SAFE_REFUSAL_MESSAGE)
+        self.assertEqual(generate.await_count, 1)
+        groq.assert_not_awaited()
+        openrouter.assert_not_awaited()
 
 
 class ChatEndpointReliabilityTests(unittest.TestCase):
@@ -378,9 +448,11 @@ class ChatEndpointReliabilityTests(unittest.TestCase):
 
     def test_missing_api_key_fails_fast_without_retry(self):
         with (
-            patch.object(ai_service, "_client", None),
-            patch.object(ai_service.settings, "GEMINI_API_KEY", ""),
-            patch.object(ai_service.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
+            patch.object(gemini_provider, "_client", None),
+            patch.object(settings, "GEMINI_API_KEY", ""),
+            patch.object(settings, "GROQ_API_KEY", ""),
+            patch.object(settings, "OPENROUTER_API_KEY", ""),
+            patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
         ):
             with self.assertRaises(ai_service.AIServiceError) as ctx:
                 asyncio.run(
