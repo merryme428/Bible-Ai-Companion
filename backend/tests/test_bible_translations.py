@@ -20,6 +20,7 @@ from backend import ai_service, bible_api
 from backend.ai_providers import (
     gemini_provider,
     groq_provider,
+    nvidia_provider,
     openrouter_provider,
 )
 from backend.ai_providers.errors import AIServiceError
@@ -537,17 +538,23 @@ class MultiProviderConsistencyTests(unittest.IsolatedAsyncioTestCase):
             gemini = AsyncMock(return_value="Gemini answer.")
             groq = AsyncMock(return_value="Groq answer.")
             openrouter = AsyncMock(return_value="OpenRouter answer.")
+            nvidia = AsyncMock(return_value="NVIDIA answer.")
 
             if provider_name == "groq":
                 gemini = AsyncMock(side_effect=self._service_error())
             elif provider_name == "openrouter":
                 gemini = AsyncMock(side_effect=self._service_error())
                 groq = AsyncMock(side_effect=self._service_error())
+            elif provider_name == "nvidia":
+                gemini = AsyncMock(side_effect=self._service_error())
+                groq = AsyncMock(side_effect=self._service_error())
+                openrouter = AsyncMock(side_effect=self._service_error())
 
             with (
                 patch.object(gemini_provider, "generate", new=gemini),
                 patch.object(groq_provider, "generate", new=groq),
                 patch.object(openrouter_provider, "generate", new=openrouter),
+                patch.object(nvidia_provider, "generate", new=nvidia),
             ):
                 reply = await ai_service.create_ai_chat_reply(
                     [{"role": "user", "content": "Explain John 3:16."}],
@@ -558,20 +565,22 @@ class MultiProviderConsistencyTests(unittest.IsolatedAsyncioTestCase):
                 "gemini": gemini,
                 "groq": groq,
                 "openrouter": openrouter,
+                "nvidia": nvidia,
             }[provider_name]
 
         self.assertTrue(reply.endswith("answer."))
         return provider.await_args.args[0]
 
-    async def test_all_three_providers_receive_same_translation_context(self):
+    async def test_all_four_providers_receive_same_translation_context(self):
         requests = {
             name: await self._run_with_provider(name)
-            for name in ("gemini", "groq", "openrouter")
+            for name in ("gemini", "groq", "openrouter", "nvidia")
         }
         instructions = {name: req.system_instruction for name, req in requests.items()}
 
         self.assertEqual(instructions["gemini"], instructions["groq"])
         self.assertEqual(instructions["groq"], instructions["openrouter"])
+        self.assertEqual(instructions["openrouter"], instructions["nvidia"])
         for request in requests.values():
             self.assertIn(VERSES["BSB"][16], request.system_instruction)
             self.assertIn("[John 3:16 - BSB]", request.system_instruction)
@@ -585,11 +594,13 @@ class MultiProviderConsistencyTests(unittest.IsolatedAsyncioTestCase):
             gemini = AsyncMock(return_value="Preview answer.")
             groq = AsyncMock()
             openrouter = AsyncMock()
+            nvidia = AsyncMock()
 
             with (
                 patch.object(gemini_provider, "generate", new=gemini),
                 patch.object(groq_provider, "generate", new=groq),
                 patch.object(openrouter_provider, "generate", new=openrouter),
+                patch.object(nvidia_provider, "generate", new=nvidia),
             ):
                 result = await ai_service.create_ai_preview(
                     "What does this mean?",

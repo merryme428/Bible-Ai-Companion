@@ -2,9 +2,10 @@
 
 Order (fixed by product requirements):
 
-1. Gemini  - primary
-2. Groq    - first fallback
+1. Gemini     - primary
+2. Groq       - first fallback
 3. OpenRouter - second fallback
+4. NVIDIA NIM - third fallback
 
 Only technical/provider failures advance to the next provider. A normal
 answer (including a policy refusal) is returned to the user unchanged.
@@ -17,6 +18,7 @@ import logging
 from backend.ai_providers import (
     gemini_provider,
     groq_provider,
+    nvidia_provider,
     openrouter_provider,
 )
 from backend.ai_providers.base import AIRequest
@@ -39,6 +41,7 @@ _PROVIDER_MODULES = (
     ("gemini", gemini_provider),
     ("groq", groq_provider),
     ("openrouter", openrouter_provider),
+    ("nvidia", nvidia_provider),
 )
 
 

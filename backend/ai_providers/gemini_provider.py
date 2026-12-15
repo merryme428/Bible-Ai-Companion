@@ -217,6 +217,7 @@ def _max_attempts() -> int:
     fallback_configured = bool(
         (settings.GROQ_API_KEY or "").strip()
         or (settings.OPENROUTER_API_KEY or "").strip()
+        or (settings.NVIDIA_API_KEY or "").strip()
     )
 
     return 1 if fallback_configured else AI_MAX_ATTEMPTS

@@ -1,9 +1,9 @@
 """Shared retry policy for the primary (Gemini) provider.
 
 When no fallback provider is configured, Gemini keeps its bounded retries on
-transient errors. When Groq or OpenRouter is available, Gemini uses a single
-attempt so a clearly unavailable provider hands off quickly instead of
-delaying the fallback. These constants are re-exported from
+transient errors. When Groq, OpenRouter, or NVIDIA NIM is available, Gemini
+uses a single attempt so a clearly unavailable provider hands off quickly
+instead of delaying the fallback. These constants are re-exported from
 ``backend.ai_service`` so existing tests and imports keep working.
 """
 

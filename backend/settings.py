@@ -136,6 +136,15 @@ OPENROUTER_APP_NAME = _env(
     "OPENROUTER_APP_NAME", "Sheep's Bible AI Companion"
 )
 
+# Third fallback: NVIDIA NIM (OpenAI-compatible chat completions API).
+NVIDIA_API_KEY = _env("NVIDIA_API_KEY")
+NVIDIA_MODEL = _env(
+    "NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b"
+)
+NVIDIA_BASE_URL = _env(
+    "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"
+)
+
 AI_REQUEST_TIMEOUT_SECONDS = _env_int(
     "AI_REQUEST_TIMEOUT_SECONDS", 30, minimum=1
 )
@@ -309,7 +318,18 @@ def _ai_provider_warnings() -> list[str]:
             "unavailable."
         )
 
-    if not any((GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY)):
+    if not NVIDIA_API_KEY:
+        warnings.append(
+            "NVIDIA_API_KEY is not set; the NVIDIA NIM fallback is "
+            "unavailable."
+        )
+
+    if not any((
+        GEMINI_API_KEY,
+        GROQ_API_KEY,
+        OPENROUTER_API_KEY,
+        NVIDIA_API_KEY,
+    )):
         warnings.append(
             "No AI provider API key is set; AI endpoints will return 503."
         )

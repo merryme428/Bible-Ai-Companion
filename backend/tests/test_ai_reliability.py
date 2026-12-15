@@ -17,7 +17,12 @@ from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
 
 from backend import ai_service, settings
-from backend.ai_providers import gemini_provider, groq_provider, openrouter_provider
+from backend.ai_providers import (
+    gemini_provider,
+    groq_provider,
+    nvidia_provider,
+    openrouter_provider,
+)
 from backend.ai_providers.base import SAFE_REFUSAL_MESSAGE
 from backend.ai_assistant.messages.create_message import (
     ai_question_limit,
@@ -35,6 +40,7 @@ def _without_fallback_keys():
     with (
         patch.object(settings, "GROQ_API_KEY", ""),
         patch.object(settings, "OPENROUTER_API_KEY", ""),
+        patch.object(settings, "NVIDIA_API_KEY", ""),
     ):
         yield
 
@@ -276,14 +282,17 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
         client, generate = self._mock_client([_server_error(503)])
         groq = AsyncMock(return_value="Groq answer.")
         openrouter = AsyncMock()
+        nvidia = AsyncMock()
 
         with (
             patch.object(settings, "GROQ_API_KEY", "test-groq-key"),
             patch.object(settings, "OPENROUTER_API_KEY", ""),
+            patch.object(settings, "NVIDIA_API_KEY", ""),
             patch.object(gemini_provider, "get_client", return_value=client),
             patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
             patch.object(groq_provider, "generate", new=groq),
             patch.object(openrouter_provider, "generate", new=openrouter),
+            patch.object(nvidia_provider, "generate", new=nvidia),
         ):
             reply = await ai_service.create_ai_chat_reply(
                 [{"role": "user", "content": "Explain Psalm 23."}]
@@ -294,6 +303,7 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
         sleep_mock.assert_not_awaited()
         self.assertEqual(groq.await_count, 1)
         openrouter.assert_not_awaited()
+        nvidia.assert_not_awaited()
 
     async def test_policy_block_returns_refusal_without_fallback(self):
         response = SimpleNamespace(
@@ -307,13 +317,16 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
         client, generate = self._mock_client([response])
         groq = AsyncMock()
         openrouter = AsyncMock()
+        nvidia = AsyncMock()
 
         with (
             patch.object(settings, "GROQ_API_KEY", "test-groq-key"),
             patch.object(settings, "OPENROUTER_API_KEY", ""),
+            patch.object(settings, "NVIDIA_API_KEY", ""),
             patch.object(gemini_provider, "get_client", return_value=client),
             patch.object(groq_provider, "generate", new=groq),
             patch.object(openrouter_provider, "generate", new=openrouter),
+            patch.object(nvidia_provider, "generate", new=nvidia),
         ):
             reply = await ai_service.create_ai_chat_reply(
                 [{"role": "user", "content": "Unrelated request."}]
@@ -323,6 +336,7 @@ class GeminiRetryUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(generate.await_count, 1)
         groq.assert_not_awaited()
         openrouter.assert_not_awaited()
+        nvidia.assert_not_awaited()
 
 
 class ChatEndpointReliabilityTests(unittest.TestCase):
@@ -452,6 +466,7 @@ class ChatEndpointReliabilityTests(unittest.TestCase):
             patch.object(settings, "GEMINI_API_KEY", ""),
             patch.object(settings, "GROQ_API_KEY", ""),
             patch.object(settings, "OPENROUTER_API_KEY", ""),
+            patch.object(settings, "NVIDIA_API_KEY", ""),
             patch.object(gemini_provider.asyncio, "sleep", new=AsyncMock()) as sleep_mock,
         ):
             with self.assertRaises(ai_service.AIServiceError) as ctx:

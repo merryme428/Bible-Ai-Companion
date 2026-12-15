@@ -20,9 +20,10 @@ from backend import ai_service, settings
 from backend.ai_providers import (
     gemini_provider,
     groq_provider,
+    nvidia_provider,
     openrouter_provider,
 )
-from backend.ai_providers.base import AIRequest
+from backend.ai_providers.base import AIRequest, SAFE_REFUSAL_MESSAGE
 from backend.ai_providers.errors import (
     AIServiceError,
     ProviderNotConfiguredError,
@@ -58,11 +59,15 @@ def _scripture_context() -> dict:
 
 
 @contextmanager
-def _patch_providers(gemini, groq, openrouter):
+def _patch_providers(gemini, groq, openrouter, nvidia=None):
+    if nvidia is None:
+        nvidia = AsyncMock(side_effect=ProviderNotConfiguredError("nvidia"))
+
     with (
         patch.object(gemini_provider, "generate", new=gemini),
         patch.object(groq_provider, "generate", new=groq),
         patch.object(openrouter_provider, "generate", new=openrouter),
+        patch.object(nvidia_provider, "generate", new=nvidia),
     ):
         yield
 
@@ -118,8 +123,9 @@ class FallbackFlowTests(unittest.IsolatedAsyncioTestCase):
         gemini = AsyncMock(side_effect=_service_error())
         groq = AsyncMock(side_effect=_service_error())
         openrouter = AsyncMock(side_effect=_service_error())
+        nvidia = AsyncMock(side_effect=_service_error())
 
-        with _patch_providers(gemini, groq, openrouter):
+        with _patch_providers(gemini, groq, openrouter, nvidia):
             with self.assertRaises(AIServiceError) as ctx:
                 await ai_service.create_ai_chat_reply(
                     [{"role": "user", "content": "Explain Romans 8."}]
@@ -133,6 +139,85 @@ class FallbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("gemini", json.dumps(error.detail).lower())
         self.assertNotIn("groq", json.dumps(error.detail).lower())
         self.assertNotIn("openrouter", json.dumps(error.detail).lower())
+        self.assertNotIn("nvidia", json.dumps(error.detail).lower())
+
+    async def test_first_three_fail_falls_back_to_nvidia(self):
+        gemini = AsyncMock(side_effect=_service_error())
+        groq = AsyncMock(side_effect=_service_error("ai_rate_limited"))
+        openrouter = AsyncMock(side_effect=_service_error("ai_timeout"))
+        nvidia = AsyncMock(return_value="NVIDIA answer.")
+
+        with _patch_providers(gemini, groq, openrouter, nvidia):
+            reply = await ai_service.create_ai_chat_reply(
+                [{"role": "user", "content": "Explain John 1:1."}]
+            )
+
+        self.assertEqual(reply, "NVIDIA answer.")
+        self.assertEqual(gemini.await_count, 1)
+        self.assertEqual(groq.await_count, 1)
+        self.assertEqual(openrouter.await_count, 1)
+        self.assertEqual(nvidia.await_count, 1)
+
+    async def test_nvidia_auth_failure_is_safe_when_it_is_last_resort(self):
+        secret = "nvapi-test-secret-key"
+        gemini = AsyncMock(side_effect=ProviderNotConfiguredError("gemini"))
+        groq = AsyncMock(side_effect=ProviderNotConfiguredError("groq"))
+        openrouter = AsyncMock(
+            side_effect=ProviderNotConfiguredError("openrouter")
+        )
+        nvidia = AsyncMock(
+            side_effect=AIServiceError(
+                status_code=502,
+                code="ai_configuration_error",
+                message=(
+                    "The AI service could not process the request due to a "
+                    "server configuration error."
+                ),
+                retryable=False,
+            )
+        )
+
+        with _patch_providers(gemini, groq, openrouter, nvidia):
+            with self.assertLogs("sheeps.ai", level="INFO") as logs:
+                with self.assertRaises(AIServiceError) as ctx:
+                    await ai_service.create_ai_chat_reply(
+                        [{"role": "user", "content": "Hello"}]
+                    )
+
+        error = ctx.exception
+        self.assertEqual(error.status_code, 502)
+        self.assertEqual(error.detail["code"], "ai_configuration_error")
+        self.assertFalse(error.detail["retryable"])
+        self.assertNotIn(secret, json.dumps(error.detail))
+        self.assertNotIn(secret, "\n".join(logs.output))
+        self.assertNotIn("nvidia", json.dumps(error.detail).lower())
+
+    async def test_nvidia_receives_same_scripture_history_and_instructions(self):
+        context = _scripture_context()
+        history = [
+            {"role": "user", "content": "Explain John 3:16."},
+            {"role": "assistant", "content": "God's love is shown in Christ."},
+            {"role": "user", "content": "What does 'only begotten' mean?"},
+        ]
+        gemini = AsyncMock(side_effect=_service_error())
+        groq = AsyncMock(side_effect=_service_error())
+        openrouter = AsyncMock(side_effect=_service_error())
+        nvidia = AsyncMock(return_value="NVIDIA grounded answer.")
+
+        with _patch_providers(gemini, groq, openrouter, nvidia):
+            reply = await ai_service.create_ai_chat_reply(history, [context])
+
+        self.assertEqual(reply, "NVIDIA grounded answer.")
+        request = nvidia.await_args.args[0]
+        self.assertIsInstance(request, AIRequest)
+        self.assertEqual(request.messages, history)
+        self.assertEqual(
+            request.system_instruction,
+            ai_service.build_chat_system_instruction([context]),
+        )
+        self.assertIn("APP-PROVIDED SCRIPTURE", request.system_instruction)
+        self.assertIn(context["scripture_text"], request.system_instruction)
+        self.assertIn("[John 3:16 - KJV]", request.system_instruction)
 
     async def test_all_providers_unconfigured_returns_not_configured(self):
         gemini = AsyncMock(side_effect=ProviderNotConfiguredError("gemini"))
@@ -472,6 +557,307 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
 
+    async def test_nvidia_request_shape_and_response(self):
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["url"] = str(request.url)
+            seen["payload"] = json.loads(request.content)
+            seen["auth"] = request.headers.get("authorization")
+            seen["accept"] = request.headers.get("accept")
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": " NVIDIA answer. ",
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ]
+                },
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+        with (
+            patch.object(nvidia_provider, "_http_client", return_value=client),
+            patch.object(settings, "NVIDIA_API_KEY", "test-nvidia-key"),
+            patch.object(
+                settings,
+                "NVIDIA_MODEL",
+                "nvidia/nemotron-3.5-lightning-30b-a3b",
+            ),
+            patch.object(
+                settings,
+                "NVIDIA_BASE_URL",
+                "https://integrate.api.nvidia.com/v1",
+            ),
+        ):
+            answer = await nvidia_provider.generate(
+                AIRequest(
+                    system_instruction="SYS",
+                    messages=[
+                        {"role": "user", "content": "Hi"},
+                        {"role": "assistant", "content": "Hello"},
+                        {"role": "user", "content": "Explain John 3:16."},
+                    ],
+                    max_output_tokens=321,
+                )
+            )
+
+        self.assertEqual(answer, "NVIDIA answer.")
+        self.assertEqual(
+            seen["url"],
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+        )
+        self.assertEqual(seen["auth"], "Bearer test-nvidia-key")
+        self.assertEqual(seen["accept"], "application/json")
+        self.assertEqual(
+            seen["payload"]["model"],
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+        )
+        self.assertEqual(seen["payload"]["max_tokens"], 321)
+        self.assertFalse(seen["payload"]["stream"])
+        self.assertEqual(
+            seen["payload"]["chat_template_kwargs"],
+            {"enable_thinking": False},
+        )
+        self.assertEqual(
+            seen["payload"]["messages"],
+            [
+                {"role": "system", "content": "SYS"},
+                {"role": "user", "content": "Hi"},
+                {"role": "assistant", "content": "Hello"},
+                {"role": "user", "content": "Explain John 3:16."},
+            ],
+        )
+
+    async def test_nvidia_custom_model_omits_model_specific_options(self):
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["payload"] = json.loads(request.content)
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "OK"}}]},
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+        with (
+            patch.object(nvidia_provider, "_http_client", return_value=client),
+            patch.object(settings, "NVIDIA_API_KEY", "test-nvidia-key"),
+            patch.object(settings, "NVIDIA_MODEL", "meta/llama-3.3-70b-instruct"),
+        ):
+            await nvidia_provider.generate(
+                AIRequest(
+                    system_instruction="SYS",
+                    messages=[{"role": "user", "content": "Hi"}],
+                    max_output_tokens=100,
+                )
+            )
+
+        self.assertEqual(seen["payload"]["model"], "meta/llama-3.3-70b-instruct")
+        self.assertNotIn("chat_template_kwargs", seen["payload"])
+
+    async def test_nvidia_missing_key_is_not_configured(self):
+        with patch.object(settings, "NVIDIA_API_KEY", ""):
+            with self.assertRaises(ProviderNotConfiguredError) as ctx:
+                await nvidia_provider.generate(
+                    AIRequest(
+                        system_instruction="SYS",
+                        messages=[{"role": "user", "content": "Hi"}],
+                        max_output_tokens=100,
+                    )
+                )
+
+        self.assertEqual(ctx.exception.provider, "nvidia")
+
+    async def test_nvidia_authentication_failure_is_safe_configuration_error(self):
+        secret = "nvapi-test-secret-key"
+        upstream_detail = "Invalid API key supplied for account"
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                401,
+                json={"status": 401, "detail": upstream_detail},
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+        with (
+            patch.object(nvidia_provider, "_http_client", return_value=client),
+            patch.object(settings, "NVIDIA_API_KEY", secret),
+        ):
+            with self.assertLogs("sheeps.ai", level="WARNING") as logs:
+                with self.assertRaises(AIServiceError) as ctx:
+                    await nvidia_provider.generate(
+                        AIRequest(
+                            system_instruction="SYS",
+                            messages=[{"role": "user", "content": "Hi"}],
+                            max_output_tokens=100,
+                        )
+                    )
+
+        error = ctx.exception
+        self.assertEqual(error.status_code, 502)
+        self.assertEqual(error.detail["code"], "ai_configuration_error")
+        self.assertFalse(error.detail["retryable"])
+        serialized = json.dumps(error.detail)
+        self.assertNotIn(secret, serialized)
+        self.assertNotIn(upstream_detail, serialized)
+        self.assertNotIn(secret, "\n".join(logs.output))
+        self.assertNotIn(upstream_detail, "\n".join(logs.output))
+
+    async def test_nvidia_status_error_mapping(self):
+        for status, expected_code, retryable in (
+            (429, "ai_rate_limited", True),
+            (500, "ai_temporarily_unavailable", True),
+            (502, "ai_temporarily_unavailable", True),
+            (503, "ai_temporarily_unavailable", True),
+            (504, "ai_timeout", True),
+            (400, "ai_request_error", False),
+            (403, "ai_configuration_error", False),
+        ):
+            def handler(request: httpx.Request, code=status) -> httpx.Response:
+                return httpx.Response(code, json={"detail": "upstream error"})
+
+            client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+            with (
+                patch.object(
+                    nvidia_provider, "_http_client", return_value=client
+                ),
+                patch.object(settings, "NVIDIA_API_KEY", "test-nvidia-key"),
+            ):
+                with self.assertRaises(AIServiceError) as ctx:
+                    await nvidia_provider.generate(
+                        AIRequest(
+                            system_instruction="SYS",
+                            messages=[{"role": "user", "content": "Hi"}],
+                            max_output_tokens=100,
+                        )
+                    )
+
+            self.assertEqual(ctx.exception.detail["code"], expected_code)
+            self.assertEqual(ctx.exception.detail["retryable"], retryable)
+            self.assertNotIn("upstream error", json.dumps(ctx.exception.detail))
+
+    async def test_nvidia_timeout_and_connection_errors(self):
+        def timeout_handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("timed out", request=request)
+
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(timeout_handler)
+        )
+
+        with (
+            patch.object(nvidia_provider, "_http_client", return_value=client),
+            patch.object(settings, "NVIDIA_API_KEY", "test-nvidia-key"),
+        ):
+            with self.assertRaises(AIServiceError) as ctx:
+                await nvidia_provider.generate(
+                    AIRequest(
+                        system_instruction="SYS",
+                        messages=[{"role": "user", "content": "Hi"}],
+                        max_output_tokens=100,
+                    )
+                )
+
+        self.assertEqual(ctx.exception.detail["code"], "ai_timeout")
+        self.assertTrue(ctx.exception.detail["retryable"])
+
+        def connection_handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("cannot connect", request=request)
+
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(connection_handler)
+        )
+
+        with (
+            patch.object(nvidia_provider, "_http_client", return_value=client),
+            patch.object(settings, "NVIDIA_API_KEY", "test-nvidia-key"),
+        ):
+            with self.assertRaises(AIServiceError) as ctx:
+                await nvidia_provider.generate(
+                    AIRequest(
+                        system_instruction="SYS",
+                        messages=[{"role": "user", "content": "Hi"}],
+                        max_output_tokens=100,
+                    )
+                )
+
+        self.assertEqual(
+            ctx.exception.detail["code"], "ai_temporarily_unavailable"
+        )
+        self.assertTrue(ctx.exception.detail["retryable"])
+
+    async def test_nvidia_refusal_and_content_filter_are_answers(self):
+        def refusal_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "refusal": "I cannot help with that.",
+                            }
+                        }
+                    ]
+                },
+            )
+
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(refusal_handler)
+        )
+
+        with (
+            patch.object(nvidia_provider, "_http_client", return_value=client),
+            patch.object(settings, "NVIDIA_API_KEY", "test-nvidia-key"),
+        ):
+            answer = await nvidia_provider.generate(
+                AIRequest(
+                    system_instruction="SYS",
+                    messages=[{"role": "user", "content": "Hi"}],
+                    max_output_tokens=100,
+                )
+            )
+
+        self.assertEqual(answer, "I cannot help with that.")
+
+        def filter_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": ""},
+                            "finish_reason": "content_filter",
+                        }
+                    ]
+                },
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(filter_handler))
+
+        with (
+            patch.object(nvidia_provider, "_http_client", return_value=client),
+            patch.object(settings, "NVIDIA_API_KEY", "test-nvidia-key"),
+        ):
+            answer = await nvidia_provider.generate(
+                AIRequest(
+                    system_instruction="SYS",
+                    messages=[{"role": "user", "content": "Hi"}],
+                    max_output_tokens=100,
+                )
+            )
+
+        self.assertEqual(answer, SAFE_REFUSAL_MESSAGE)
+
 
 class ErrorMappingTests(unittest.TestCase):
 
@@ -482,6 +868,8 @@ class ErrorMappingTests(unittest.TestCase):
             error_for_status(503).code, "ai_temporarily_unavailable"
         )
         self.assertEqual(error_for_status(500).code, "ai_temporarily_unavailable")
+        self.assertEqual(error_for_status(501).code, "ai_temporarily_unavailable")
+        self.assertEqual(error_for_status(505).code, "ai_temporarily_unavailable")
         self.assertEqual(error_for_status(504).code, "ai_timeout")
         self.assertEqual(error_for_status(408).code, "ai_timeout")
         self.assertEqual(

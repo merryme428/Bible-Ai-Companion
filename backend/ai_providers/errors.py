@@ -151,7 +151,7 @@ def error_for_status(status_code: int) -> AIServiceError:
         # request problem. The fallback chain can still recover.
         return configuration_error()
 
-    if status_code in {500, 502, 503}:
+    if 500 <= status_code <= 599:
         return unavailable_error()
 
     return request_error()
