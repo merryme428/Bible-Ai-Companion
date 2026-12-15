@@ -201,12 +201,14 @@ function renderFullAttributionCard(rawAttribution, audioUrl) {
     `;
 }
 
-function renderFullDevotionalContent(container, payload, activePeriod) {
+function renderFullDevotionalContent(container, payload, activePeriod, ctx) {
     const devotional = payload.devotional;
     const attribution = payload.attribution;
     const meta = payload.meta || {};
     const periods = devotional.periods || [];
     const entry = getPeriodEntry(devotional, activePeriod);
+
+    ctx?.parkTextSizeControl?.();
 
     if (!entry) {
         container.innerHTML = renderDevotionalUnavailableCard();
@@ -322,6 +324,7 @@ function renderFullDevotionalContent(container, payload, activePeriod) {
             </div>
             <div class="devotional-page-controls">
                 ${renderPeriodTabs(periods, entry.period)}
+                <div class="text-size-slot" data-text-size-slot></div>
             </div>
         </header>
 
@@ -340,6 +343,8 @@ function renderFullDevotionalContent(container, payload, activePeriod) {
             <p>Sheep's · A companion for your walk in faith.</p>
         </footer>
     `;
+
+    ctx?.mountTextSizeControl?.(container.querySelector("[data-text-size-slot]"));
 }
 
 export default async function renderDevotional(root, ctx, route) {
@@ -361,6 +366,7 @@ export default async function renderDevotional(root, ctx, route) {
     async function load({ force = false } = {}) {
         if (force) {
             clearDevotionalCache();
+            ctx.parkTextSizeControl?.();
             if (container) {
                 container.innerHTML = `
                     <div class="view-loading" role="status" aria-live="polite">
@@ -378,6 +384,7 @@ export default async function renderDevotional(root, ctx, route) {
                 return;
             }
 
+            ctx.parkTextSizeControl?.();
             if (container) {
                 container.innerHTML = `
                     <header class="devotional-page-head">
@@ -388,9 +395,13 @@ export default async function renderDevotional(root, ctx, route) {
                             <span class="eyebrow">DAILY DEVOTIONAL</span>
                             <h1>Daily Devotional</h1>
                         </div>
+                        <div class="devotional-page-controls">
+                            <div class="text-size-slot" data-text-size-slot></div>
+                        </div>
                     </header>
                     ${renderDevotionalUnavailableCard()}
                 `;
+                ctx.mountTextSizeControl?.(container.querySelector("[data-text-size-slot]"));
             }
             return;
         }
@@ -400,7 +411,7 @@ export default async function renderDevotional(root, ctx, route) {
         }
 
         activePeriod = pickInitialPeriod(payload.devotional, requestedPeriod);
-        renderFullDevotionalContent(container, payload, activePeriod);
+        renderFullDevotionalContent(container, payload, activePeriod, ctx);
     }
 
     const handleClick = (event) => {
@@ -409,7 +420,7 @@ export default async function renderDevotional(root, ctx, route) {
             const nextPeriod = tab.dataset.devotionalPeriod;
             if (nextPeriod && nextPeriod !== activePeriod) {
                 activePeriod = nextPeriod;
-                renderFullDevotionalContent(container, payload, activePeriod);
+                renderFullDevotionalContent(container, payload, activePeriod, ctx);
                 try {
                     window.history.replaceState(
                         null,

@@ -477,12 +477,32 @@ body.ai-drawer-open {
 }
 
 .text-size-control {
-    display: flex;
+    position: relative;
+    display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
 }
 
-.drawer-settings {
-    display: none;
+.text-size-control::after {
+    content: "▾";
+    position: absolute;
+    right: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted);
+    font-size: 0.72rem;
+    line-height: 1;
+    pointer-events: none;
+}
+
+.text-size-control:hover::after {
+    color: var(--accent);
+}
+
+.text-size-slot {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
 }
 
 .mobile-brand {
@@ -516,15 +536,27 @@ body.ai-drawer-open {
 }
 
 .pill-select {
+    appearance: none;
+    -webkit-appearance: none;
     height: 38px;
-    padding: 0 12px;
+    min-width: 52px;
+    padding: 0 26px 0 14px;
     border: 1px solid var(--line);
     border-radius: 999px;
     background: var(--surface);
     color: var(--text);
     font-size: 0.8rem;
     font-weight: 600;
+    line-height: 1;
     cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease,
+                color 0.15s ease;
+}
+
+.pill-select:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent-soft);
+    color: var(--accent);
 }
 
 .pill-select:focus-visible {
@@ -1343,8 +1375,8 @@ html:not(.has-js) #boot-loading {
 }
 
 .devotional-tab {
-    min-height: 36px;
-    padding: 9px 16px;
+    min-height: 34px;
+    padding: 8px 16px;
     border: 0;
     border-radius: 999px;
     background: transparent;
@@ -1521,6 +1553,20 @@ html:not(.has-js) #boot-loading {
     justify-content: space-between;
     gap: 20px;
     flex-wrap: wrap;
+}
+
+.devotional-page-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.devotional-page-controls .pill-select {
+    height: 44px;
+    min-width: 56px;
+    padding: 0 28px 0 15px;
+    font-size: 0.84rem;
 }
 
 .devotional-back-link {
@@ -1718,7 +1764,7 @@ html:not(.has-js) #boot-loading {
 
 .devotional-question-item p {
     color: var(--text);
-    font-size: 0.95rem;
+    font-size: calc(var(--reading-size) * 0.92);
     line-height: 1.65;
 }
 
@@ -1958,8 +2004,10 @@ html:not(.has-js) #boot-loading {
 }
 
 .reader-pager {
-    display: flex;
+    display: inline-flex;
+    align-items: center;
     gap: 8px;
+    flex-shrink: 0;
 }
 
 .reader-hint {
@@ -3211,39 +3259,6 @@ html:not(.has-js) #boot-loading {
         white-space: normal;
     }
 
-    .drawer-settings {
-        display: block;
-        margin-top: 22px;
-        padding: 18px 12px 0;
-        border-top: 1px solid var(--line);
-    }
-
-    .drawer-settings[hidden] {
-        display: none;
-    }
-
-    .drawer-settings-heading {
-        display: block;
-        color: var(--muted);
-        font-size: 0.68rem;
-        font-weight: 600;
-        letter-spacing: 0.14em;
-    }
-
-    .drawer-setting-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-top: 12px;
-        color: var(--text);
-        font-size: 0.9rem;
-    }
-
-    .drawer-text-size {
-        flex-shrink: 0;
-    }
-
     .mobile-brand {
         display: inline-flex;
     }
@@ -3480,6 +3495,16 @@ html:not(.has-js) #boot-loading {
         padding: 22px 20px;
     }
 
+    .devotional-page-head {
+        align-items: flex-start;
+    }
+
+    .devotional-page-controls {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 10px;
+    }
+
     .section-heading {
         flex-direction: column;
         align-items: flex-start;
@@ -3542,7 +3567,21 @@ html:not(.has-js) #boot-loading {
     }
 
     .reader-pager {
+        width: 100%;
         justify-content: flex-end;
+        gap: 10px;
+    }
+
+    .reader-pager .icon-button {
+        width: 42px;
+        height: 42px;
+    }
+
+    .reader-pager .pill-select {
+        height: 42px;
+        min-width: 56px;
+        padding: 0 28px 0 15px;
+        font-size: 0.84rem;
     }
 
     .verse-actions {

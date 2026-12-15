@@ -332,6 +332,7 @@ export default async function renderReader(root, ctx, route) {
             </div>
 
             <div class="reader-pager">
+                <div class="text-size-slot" data-text-size-slot></div>
                 <button
                     type="button"
                     class="icon-button"
@@ -382,6 +383,8 @@ export default async function renderReader(root, ctx, route) {
             </div>
         </div>
     `;
+
+    ctx.mountTextSizeControl?.(root.querySelector("[data-text-size-slot]"));
 
     const content = document.getElementById("reader-content");
     const subtitle = document.getElementById("reader-subtitle");

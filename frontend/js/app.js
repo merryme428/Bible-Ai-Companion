@@ -49,7 +49,28 @@ const TITLES = {
 
 const root = document.documentElement;
 const view = document.getElementById("view");
+const textSizeDock = document.getElementById("text-size-dock");
+const textSizeControl = document.querySelector("[data-text-size-control]");
 const mobileNavQuery = window.matchMedia("(max-width: 1180px)");
+
+function parkTextSizeControl() {
+    if (textSizeControl && textSizeDock && textSizeControl.parentElement !== textSizeDock) {
+        textSizeDock.appendChild(textSizeControl);
+    }
+}
+
+function mountTextSizeControl(slot) {
+    if (!textSizeControl) {
+        return;
+    }
+
+    if (slot) {
+        slot.appendChild(textSizeControl);
+        syncShellControls();
+    } else {
+        parkTextSizeControl();
+    }
+}
 
 let routeToken = 0;
 let currentCleanup = null;
@@ -137,6 +158,7 @@ async function renderRoute() {
     document.title = documentTitle(route);
 
     view.onclick = null;
+    parkTextSizeControl();
     view.innerHTML = loadingView();
 
     const context = {
@@ -145,6 +167,8 @@ async function renderRoute() {
         isCurrent: () => token === routeToken,
         signal,
         sessionReady,
+        mountTextSizeControl,
+        parkTextSizeControl,
     };
 
     const renderer = VIEWS[route.name] || VIEWS.home;
@@ -288,21 +312,6 @@ function handleNavKeydown(event) {
 }
 
 function syncResponsiveChrome() {
-    const control = document.querySelector("[data-text-size-control]");
-    const slot = document.querySelector("[data-text-size-slot]");
-    const drawerSettings = document.querySelector("[data-drawer-settings]");
-    const actions = document.querySelector(".topbar-actions");
-
-    if (control && slot && drawerSettings && actions) {
-        if (mobileNavQuery.matches) {
-            slot.appendChild(control);
-            drawerSettings.hidden = false;
-        } else {
-            actions.prepend(control);
-            drawerSettings.hidden = true;
-        }
-    }
-
     setNavState(mobileNavQuery.matches ? navOpen : false);
 }
 

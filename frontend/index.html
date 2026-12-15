@@ -96,14 +96,6 @@
                 </a>
             </nav>
 
-            <div class="drawer-settings" data-drawer-settings hidden>
-                <span class="drawer-settings-heading">READING</span>
-                <div class="drawer-setting-row">
-                    <span>Text size</span>
-                    <div class="drawer-text-size" data-text-size-slot></div>
-                </div>
-            </div>
-
             <div class="sidebar-footer">
                 <p>Sheep's · A companion for your walk in faith.</p>
             </div>
@@ -137,15 +129,6 @@
                 </div>
 
                 <div class="topbar-actions">
-                    <div class="text-size-control" data-text-size-control>
-                        <label class="visually-hidden" for="font-size">Reading text size</label>
-                        <select id="font-size" class="pill-select" title="Reading text size">
-                            <option value="small">S</option>
-                            <option value="medium">M</option>
-                            <option value="large">L</option>
-                        </select>
-                    </div>
-
                     <span class="guest-status" title="Your library is saved to an anonymous session in this browser.">
                         <span class="status-dot" id="status-dot"></span>
                         <span id="guest-status-text">Guest</span>
@@ -190,6 +173,18 @@
         id="nav-backdrop"
         aria-hidden="true"
     ></div>
+
+    <!-- Parked when the active view does not display the reading text-size control. -->
+    <div id="text-size-dock" hidden>
+        <div class="text-size-control" data-text-size-control>
+            <label class="visually-hidden" for="font-size">Reading text size</label>
+            <select id="font-size" class="pill-select" title="Reading text size">
+                <option value="small">S</option>
+                <option value="medium">M</option>
+                <option value="large">L</option>
+            </select>
+        </div>
+    </div>
 
 
     <!-- TOAST -->
