@@ -1,11 +1,18 @@
 /*
  * Bible metadata, chapter loading, and daily devotional retrieval with
- * persistent localStorage caching so previously visited content remains
- * readable offline across reloads and app restarts.
+ * persistent localStorage caching and complete local KJV asset support
+ * on Android.
  */
 
 import { api, ApiError, getPreferences } from "./api.js";
 import { isDeviceOffline } from "./connectivity.js";
+import {
+    isOfflineKjvEnabled,
+    isTranslationBundledOffline,
+    loadBundledKjvBooks,
+    loadBundledKjvChapter,
+    loadBundledKjvManifest,
+} from "./offline-bible.js";
 import {
     clearStoredDevotional,
     getCachedBooksForTranslation,
@@ -31,6 +38,8 @@ export {
     getCachedChaptersForBook,
     getCachedTranslationStats,
     isChapterCached,
+    isOfflineKjvEnabled,
+    isTranslationBundledOffline,
     listCachedChapters,
 };
 
@@ -87,6 +96,26 @@ function shapeTranslations(data) {
     };
 }
 
+async function fallbackBundledTranslations() {
+    if (!isOfflineKjvEnabled()) {
+        return null;
+    }
+
+    try {
+        const manifest = await loadBundledKjvManifest();
+        if (manifest?.translation) {
+            return shapeTranslations({
+                default: DEFAULT_TRANSLATION,
+                translations: [manifest.translation],
+            });
+        }
+    } catch (error) {
+        return null;
+    }
+
+    return null;
+}
+
 export function getTranslations({ force = false } = {}) {
     if (force) {
         translationsPromise = null;
@@ -116,6 +145,14 @@ export function getTranslations({ force = false } = {}) {
             }
 
             if (isDeviceOffline()) {
+                const bundled = await fallbackBundledTranslations();
+                if (bundled) {
+                    // Don't cache this single-item fallback permanently so the full
+                    // catalog loads automatically once online.
+                    translationsPromise = null;
+                    return bundled;
+                }
+
                 throw new ApiError(
                     "Bible translations haven't been saved on this device yet.",
                     { status: 0, kind: "offline", code: "NOT_CACHED_OFFLINE" },
@@ -132,6 +169,13 @@ export function getTranslations({ force = false } = {}) {
                 if (fallback?.translations?.length) {
                     return shapeTranslations(fallback);
                 }
+
+                const bundled = await fallbackBundledTranslations();
+                if (bundled) {
+                    translationsPromise = null;
+                    return bundled;
+                }
+
                 throw error;
             }
         })().catch((error) => {
@@ -196,6 +240,19 @@ export function getBooks(translation = getSelectedTranslation(), { force = false
 
     if (!booksPromises.has(key)) {
         const promise = (async () => {
+            // Use the packaged offline KJV book list directly on Android
+            // without making an internet request or duplicating in localStorage.
+            if (isTranslationBundledOffline(key)) {
+                try {
+                    const bundledBooks = await loadBundledKjvBooks();
+                    if (bundledBooks?.books?.length) {
+                        return shapeBooks(bundledBooks);
+                    }
+                } catch (error) {
+                    /* Fall through to cache / API if local asset fails. */
+                }
+            }
+
             const stored = !force ? readCachedBooks(key) : null;
 
             if (stored?.books?.length) {
@@ -243,6 +300,20 @@ export async function getChapter(
     const translationId = String(translation || DEFAULT_TRANSLATION);
     const normalizedBook = String(bookId).toUpperCase();
     const chapterNum = Number(chapter);
+
+    // On Android, serve complete KJV directly from packaged local assets
+    // with zero network requests and zero localStorage duplication.
+    if (isTranslationBundledOffline(translationId)) {
+        try {
+            const localData = await loadBundledKjvChapter(normalizedBook, chapterNum);
+            if (localData?.chapter) {
+                return localData;
+            }
+        } catch (error) {
+            /* Fall back to cached / online path only if local asset read failed. */
+        }
+    }
+
     const key = `${translationId}.${normalizedBook}.${chapterNum}`;
 
     const memCached = chapterCache.get(key);

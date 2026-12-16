@@ -5,8 +5,10 @@
   "description": "Sheep's - AI Bible Study Companion (website + Capacitor Android app)",
   "scripts": {
     "build:web": "python scripts/build_static.py",
+    "build:kjv-offline": "python scripts/build_offline_kjv.py",
+    "validate:kjv-offline": "python scripts/build_offline_kjv.py --validate-only",
     "build:native-shell": "esbuild frontend/js/native-shell.js --bundle --format=esm --outfile=dist/js/native-shell.bundle.js --log-level=warning",
-    "build:assets": "npm run build:web && npm run build:native-shell",
+    "build:assets": "python scripts/build_static.py --include-offline-bible && npm run build:native-shell",
     "sync:android": "npm run build:assets && cap sync android",
     "android:assets": "capacitor-assets generate --android --iconBackgroundColor '#F7F0EA' --iconBackgroundColorDark '#F7F0EA' --splashBackgroundColor '#F7F0EA' --splashBackgroundColorDark '#F7F0EA' --logoSplashScale 0.32",
     "build:debug": "npm run sync:android && cd android && gradlew.bat assembleDebug",

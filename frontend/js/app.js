@@ -24,7 +24,7 @@ import {
     getSelectedTranslation,
     getTranslations,
 } from "./data.js";
-import { errorView, loadingView } from "./ui.js";
+import { dismissToast, errorView, loadingView, toast } from "./ui.js";
 
 import renderHome from "./views/home.js";
 import renderDevotional from "./views/devotional.js";
@@ -113,8 +113,23 @@ let currentCleanup = null;
 let currentController = null;
 let sessionReady = false;
 let sessionInitPromise = null;
+let offlineToastShown = false;
 let navOpen = false;
 let navReturnFocus = null;
+
+function notifyDeviceOfflineOnce() {
+    if (offlineToastShown) {
+        return;
+    }
+
+    offlineToastShown = true;
+    toast("Internet not available", "offline", { duration: 3000 });
+}
+
+function resetOfflineNotification() {
+    offlineToastShown = false;
+    dismissToast("Internet not available");
+}
 
 /* -------------------------------------------------------------------------
  * Routing
@@ -515,6 +530,18 @@ function updateConnectionStatus(info = getConnectivity()) {
         return;
     }
 
+    if (info.status === "online" && !info.sessionReady) {
+        dot.classList.add("is-limited", "is-checking");
+        pill.classList.add("is-limited");
+        text.textContent = "Connecting…";
+        pill.setAttribute(
+            "title",
+            "Restoring your guest session with Sheep's…",
+        );
+        pill.setAttribute("aria-label", "Connecting to Sheep's.");
+        return;
+    }
+
     text.textContent = "Guest";
     pill.setAttribute(
         "title",
@@ -759,8 +786,8 @@ async function establishSession({ force = false } = {}) {
 
     setSessionReady(true);
 
-    // Warm Bible metadata quietly once online; failures are non-fatal.
-    getTranslations()
+    // Warm full Bible metadata quietly once online; failures are non-fatal.
+    getTranslations({ force: true })
         .then(() => getBooks(getSelectedTranslation()))
         .catch(() => {});
 
@@ -785,6 +812,12 @@ async function boot() {
         subscribeConnectivity((info) => {
             sessionReady = Boolean(info.sessionReady && info.status === "online");
             updateConnectionStatus(info);
+
+            if (info.status === "offline" && info.reason === "device-offline") {
+                notifyDeviceOfflineOnce();
+            } else if (info.status === "online") {
+                resetOfflineNotification();
+            }
         });
 
         bindShell();
@@ -816,6 +849,7 @@ async function boot() {
         } else {
             sessionReady = false;
             updateConnectionStatus();
+            notifyDeviceOfflineOnce();
         }
 
         await renderRoute();

@@ -3677,6 +3677,23 @@ body.keyboard-open .composer-hint {
     color: var(--bg);
 }
 
+.toast-offline {
+    top: auto;
+    bottom: calc(20px + var(--safe-bottom));
+    padding: 9px 16px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 0.8rem;
+    font-weight: 500;
+    box-shadow: var(--shadow-soft);
+    transform: translate(-50%, 10px);
+}
+
+.toast-offline.is-visible {
+    transform: translate(-50%, 0);
+}
+
 
 /* --------------------------------------------------------------------------
    14. Responsive
@@ -4030,6 +4047,11 @@ body.keyboard-open .composer-hint {
 
     .toast {
         top: calc(78px + var(--safe-top));
+    }
+
+    .toast-offline {
+        top: auto;
+        bottom: calc(18px + var(--safe-bottom));
     }
 
     .welcome-banner {

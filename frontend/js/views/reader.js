@@ -19,6 +19,8 @@ import {
     getChapter,
     getSelectedTranslation,
     getTranslations,
+    isOfflineKjvEnabled,
+    isTranslationBundledOffline,
     listCachedChapters,
     referenceLabel,
     setSelectedTranslation,
@@ -195,34 +197,47 @@ function renderBlocks(blocks) {
 
 function renderSavedChaptersQuickLinks(translationsById = {}) {
     const cached = listCachedChapters().slice(0, 8);
-    if (!cached.length) {
+    const hasBundledKjv = isOfflineKjvEnabled();
+    if (!cached.length && !hasBundledKjv) {
         return "";
     }
 
-    const chips = cached
-        .map((entry) => {
-            const meta = translationsById[entry.translationId];
-            const abbr = meta
-                ? translationLabel(meta)
-                : (entry.translationId === DEFAULT_TRANSLATION ? "KJV" : entry.translationId);
-            const label = `${entry.bookName || entry.bookId} ${entry.chapter}`;
+    const chips = [];
 
-            return `
-                <a
-                    class="saved-chapter-chip"
-                    href="${readHref(entry.bookId, entry.chapter, entry.translationId)}"
-                >
-                    <span>${escapeHtml(label)}</span>
-                    <small>${escapeHtml(abbr)}</small>
-                </a>
-            `;
-        })
-        .join("");
+    if (hasBundledKjv) {
+        chips.push(`
+            <a
+                class="saved-chapter-chip"
+                href="${readHref("JHN", 3, DEFAULT_TRANSLATION)}"
+            >
+                <span>King James Version (all 66 books)</span>
+                <small>KJV</small>
+            </a>
+        `);
+    }
+
+    for (const entry of cached) {
+        const meta = translationsById[entry.translationId];
+        const abbr = meta
+            ? translationLabel(meta)
+            : (entry.translationId === DEFAULT_TRANSLATION ? "KJV" : entry.translationId);
+        const label = `${entry.bookName || entry.bookId} ${entry.chapter}`;
+
+        chips.push(`
+            <a
+                class="saved-chapter-chip"
+                href="${readHref(entry.bookId, entry.chapter, entry.translationId)}"
+            >
+                <span>${escapeHtml(label)}</span>
+                <small>${escapeHtml(abbr)}</small>
+            </a>
+        `);
+    }
 
     return `
         <div class="reader-saved-list">
             <span class="eyebrow">AVAILABLE OFFLINE ON THIS DEVICE</span>
-            <div class="saved-chapter-chips">${chips}</div>
+            <div class="saved-chapter-chips">${chips.join("")}</div>
         </div>
     `;
 }
@@ -627,7 +642,8 @@ export default async function renderReader(root, ctx, route) {
 
     function renderBookOptions() {
         const offline = isDeviceOffline();
-        const cachedCounts = getCachedBooksForTranslation(translation.id);
+        const bundledAll = isTranslationBundledOffline(translation.id);
+        const cachedCounts = bundledAll ? new Map() : getCachedBooksForTranslation(translation.id);
         const query = bookQuery.trim().toLowerCase();
         const matches = query
             ? books.filter((item) => [
@@ -647,16 +663,16 @@ export default async function renderReader(root, ctx, route) {
             .map((item) => {
                 const selected = item.id === book.id;
                 const chaptersCount = Math.max(1, Number(item.numberOfChapters) || 1);
-                const savedCount = cachedCounts.get(item.id) || 0;
-                const uncachedOffline = offline && savedCount === 0;
-                const metaText = savedCount > 0
-                    ? `${savedCount} saved · ${chaptersCount} ch`
-                    : `${chaptersCount} ch`;
+                const savedCount = bundledAll ? chaptersCount : (cachedCounts.get(item.id) || 0);
+                const uncachedOffline = offline && !bundledAll && savedCount === 0;
+                const metaText = bundledAll
+                    ? `${chaptersCount} ch`
+                    : (savedCount > 0 ? `${savedCount} saved · ${chaptersCount} ch` : `${chaptersCount} ch`);
 
                 return `
                     <button
                         type="button"
-                        class="translation-option book-option${selected ? " is-selected" : ""}${savedCount > 0 ? " is-cached" : ""}${uncachedOffline ? " is-uncached-offline" : ""}"
+                        class="translation-option book-option${selected ? " is-selected" : ""}${!bundledAll && savedCount > 0 ? " is-cached" : ""}${uncachedOffline ? " is-uncached-offline" : ""}"
                         role="option"
                         aria-selected="${selected ? "true" : "false"}"
                         data-book-id="${escapeHtml(item.id)}"
@@ -671,14 +687,22 @@ export default async function renderReader(root, ctx, route) {
 
     function renderChapterOptions() {
         const offline = isDeviceOffline();
-        const cachedSet = getCachedChaptersForBook(book.id, translation.id);
+        const bundledAll = isTranslationBundledOffline(translation.id);
+        const cachedSet = bundledAll ? null : getCachedChaptersForBook(book.id, translation.id);
 
         if (chapterPanelHead) {
-            const summary = offline
-                ? `${cachedSet.size} of ${totalChapters} saved offline`
-                : cachedSet.size > 0
-                    ? `${totalChapters} chapters · ${cachedSet.size} saved`
+            let summary;
+            if (bundledAll) {
+                summary = offline
+                    ? `${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"} · available offline`
                     : `${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"}`;
+            } else if (offline) {
+                summary = `${cachedSet.size} of ${totalChapters} saved offline`;
+            } else if (cachedSet.size > 0) {
+                summary = `${totalChapters} chapters · ${cachedSet.size} saved`;
+            } else {
+                summary = `${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"}`;
+            }
 
             chapterPanelHead.innerHTML = `
                 <strong>${escapeHtml(book.name)}</strong>
@@ -690,18 +714,20 @@ export default async function renderReader(root, ctx, route) {
 
         for (let num = 1; num <= totalChapters; num += 1) {
             const selected = num === chapter;
-            const cached = cachedSet.has(num);
+            const cached = bundledAll || cachedSet.has(num);
             const uncachedOffline = offline && !cached;
             const classes = [
                 "chapter-option",
                 selected ? "is-selected" : "",
-                cached ? "is-cached" : "",
+                !bundledAll && cached ? "is-cached" : "",
                 uncachedOffline ? "is-uncached-offline" : "",
             ].filter(Boolean).join(" ");
 
-            const title = cached
-                ? `Chapter ${num} (saved offline)`
-                : (offline ? `Chapter ${num} (not saved offline)` : `Chapter ${num}`);
+            const title = bundledAll
+                ? `Chapter ${num} (available offline)`
+                : (cached
+                    ? `Chapter ${num} (saved offline)`
+                    : (offline ? `Chapter ${num} (not saved offline)` : `Chapter ${num}`));
 
             items.push(`
                 <button
@@ -785,12 +811,22 @@ export default async function renderReader(root, ctx, route) {
 
         if (translationOfflineHint) {
             translationOfflineHint.hidden = !offline;
+            if (offline) {
+                translationOfflineHint.textContent = isOfflineKjvEnabled()
+                    ? "KJV (all 66 books) is available offline. Other translations require saved chapters or an internet connection."
+                    : "Only translations with saved chapters are available offline.";
+            }
         }
 
         const matches = translationsData.translations
             .filter(translationMatches)
             .slice()
             .sort((a, b) => {
+                const aBundled = isTranslationBundledOffline(a.id) ? 1 : 0;
+                const bBundled = isTranslationBundledOffline(b.id) ? 1 : 0;
+                if (offline && aBundled !== bBundled) {
+                    return bBundled - aBundled;
+                }
                 if (!offline) {
                     return 0;
                 }
@@ -810,15 +846,18 @@ export default async function renderReader(root, ctx, route) {
         translationOptions.innerHTML = matches
             .map((item) => {
                 const selected = item.id === translation.id;
+                const bundled = isTranslationBundledOffline(item.id);
                 const savedChapters = cachedStats.get(item.id) || 0;
-                const uncachedOffline = offline && savedChapters === 0;
+                const uncachedOffline = offline && !bundled && savedChapters === 0;
                 const nativeName = item.name && item.name !== item.englishName
                     ? ` · ${item.name}`
                     : "";
                 const language = item.languageEnglishName || item.languageName || item.language || "";
-                const badge = savedChapters > 0
-                    ? `<span class="cached-pill">${savedChapters} ${savedChapters === 1 ? "ch" : "ch"} saved</span>`
-                    : (offline ? '<span class="cached-pill is-online-only">Online only</span>' : "");
+                const badge = bundled
+                    ? '<span class="cached-pill">Offline · 66 books</span>'
+                    : (savedChapters > 0
+                        ? `<span class="cached-pill">${savedChapters} ch saved</span>`
+                        : (offline ? '<span class="cached-pill is-online-only">Online only</span>' : ""));
 
                 return `
                     <button
@@ -1061,6 +1100,7 @@ export default async function renderReader(root, ctx, route) {
     };
 
     const isOfflineCachedView = Boolean(data?._cacheMeta?.fromCache && !getConnectivity().isOnline);
+    const isBundledOfflineView = Boolean(data?._cacheMeta?.bundledOffline);
 
     content.innerHTML = renderBlocks(blocks) + renderAttribution(translation);
     document.title = `${book.name} ${chapter} (${translationLabel(translation)}) | Sheep's`;
@@ -1069,9 +1109,12 @@ export default async function renderReader(root, ctx, route) {
         if (!subtitle) {
             return;
         }
-        const suffix = isDeviceOffline() || isOfflineCachedView
-            ? " · Saved on device"
-            : " · read slowly, reflect deeply.";
+        let suffix = " · read slowly, reflect deeply.";
+        if (isDeviceOffline()) {
+            suffix = isBundledOfflineView ? " · Available offline" : " · Saved on device";
+        } else if (isOfflineCachedView) {
+            suffix = " · Saved on device";
+        }
 
         subtitle.textContent = `${verses.length} verses · ${translationName(translation)} (${translationLabel(translation)})${suffix}`;
     }
@@ -1207,7 +1250,13 @@ export default async function renderReader(root, ctx, route) {
         }
 
         if (!canUseApi()) {
-            toast("Connect to the internet to update bookmarks.", "info");
+            toast(
+                isDeviceOffline()
+                    ? "Internet not available"
+                    : "Unable to reach the server to update bookmarks.",
+                isDeviceOffline() ? "offline" : "info",
+                { duration: 3000 },
+            );
             return;
         }
 
@@ -1540,9 +1589,57 @@ export default async function renderReader(root, ctx, route) {
         if (highlightDialog?.open) {
             highlightSave.disabled = !info.canUseApi;
             highlightRemove.disabled = !info.canUseApi;
-            if (info.canUseApi) {
+            if (info.status === "online" && translationsData.translations.length <= 1) {
+            getTranslations({ force: true })
+                .then((fresh) => {
+                    if (!ctx.isCurrent() || !fresh?.translations?.length) {
+                        return;
+                    }
+                    translationsData = fresh;
+                    const refreshedLanguages = [...new Map(
+                        translationsData.translations.map((item) => [
+                            item.language || "",
+                            item.languageEnglishName || item.languageName || item.language || "Unknown",
+                        ]),
+                    )].sort((a, b) => a[1].localeCompare(b[1]));
+                    translationLanguage.innerHTML = '<option value="">All languages</option>'
+                        + refreshedLanguages.map(([code, label]) => (
+                            `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
+                        )).join("");
+                    if (!translationPanel.hidden) {
+                        renderTranslationOptions();
+                    }
+                })
+                .catch(() => {});
+        }
+
+        if (info.canUseApi) {
                 setFormError(highlightError, "");
             }
+        }
+
+        if (info.status === "online" && translationsData.translations.length <= 1) {
+            getTranslations({ force: true })
+                .then((fresh) => {
+                    if (!ctx.isCurrent() || !fresh?.translations?.length) {
+                        return;
+                    }
+                    translationsData = fresh;
+                    const refreshedLanguages = [...new Map(
+                        translationsData.translations.map((item) => [
+                            item.language || "",
+                            item.languageEnglishName || item.languageName || item.language || "Unknown",
+                        ]),
+                    )].sort((a, b) => a[1].localeCompare(b[1]));
+                    translationLanguage.innerHTML = '<option value="">All languages</option>'
+                        + refreshedLanguages.map(([code, label]) => (
+                            `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
+                        )).join("");
+                    if (!translationPanel.hidden) {
+                        renderTranslationOptions();
+                    }
+                })
+                .catch(() => {});
         }
 
         if (info.canUseApi) {

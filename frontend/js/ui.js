@@ -141,7 +141,7 @@ export function renderMessage(text) {
 
 let toastTimer = 0;
 
-export function toast(message, type = "info") {
+export function toast(message, type = "info", { duration = 4200 } = {}) {
     const element = document.getElementById("toast");
 
     if (!element) {
@@ -155,7 +155,22 @@ export function toast(message, type = "info") {
 
     toastTimer = window.setTimeout(() => {
         element.classList.remove("is-visible");
-    }, 4200);
+    }, duration);
+}
+
+export function dismissToast(expectedMessage = null) {
+    const element = document.getElementById("toast");
+
+    if (!element) {
+        return;
+    }
+
+    if (expectedMessage && element.textContent !== expectedMessage) {
+        return;
+    }
+
+    window.clearTimeout(toastTimer);
+    element.classList.remove("is-visible");
 }
 
 /* -------------------------------------------------------------------------

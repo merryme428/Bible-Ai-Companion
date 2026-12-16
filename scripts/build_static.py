@@ -22,6 +22,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 IMAGES_DIR = PROJECT_ROOT / "images"
+OFFLINE_BIBLE_DIR = PROJECT_ROOT / "offline-bible"
 DIST_DIR = PROJECT_ROOT / "dist"
 
 _DEFAULT_API_BASE = "https://bible-ai-companion.onrender.com"
@@ -49,7 +50,7 @@ def resolve_api_base() -> str:
     return f"https://{host}"
 
 
-def build_static(api_base: str) -> Path:
+def build_static(api_base: str, *, include_offline_bible: bool = False) -> Path:
     """Copy frontend assets to ``dist/`` and inject ``api_base``."""
 
     if not FRONTEND_DIR.is_dir():
@@ -62,6 +63,19 @@ def build_static(api_base: str) -> Path:
 
     if IMAGES_DIR.is_dir():
         shutil.copytree(IMAGES_DIR, DIST_DIR / "images", dirs_exist_ok=True)
+
+    if include_offline_bible:
+        kjv_dir = OFFLINE_BIBLE_DIR / "eng_kjv"
+        if not (kjv_dir / "manifest.json").is_file() or not (kjv_dir / "books.json").is_file():
+            raise FileNotFoundError(
+                f"Offline KJV bundle not found in {kjv_dir}. "
+                "Run `python scripts/build_offline_kjv.py` first."
+            )
+        shutil.copytree(
+            OFFLINE_BIBLE_DIR,
+            DIST_DIR / "offline-bible",
+            dirs_exist_ok=True,
+        )
 
     index_path = DIST_DIR / "index.html"
     index_html = index_path.read_text(encoding="utf-8")
@@ -82,14 +96,19 @@ def build_static(api_base: str) -> Path:
 
 
 def main() -> int:
+    include_offline_bible = "--include-offline-bible" in sys.argv
     try:
         api_base = resolve_api_base()
-        out_dir = build_static(api_base)
+        out_dir = build_static(
+            api_base,
+            include_offline_bible=include_offline_bible,
+        )
     except Exception as exc:
         print(f"Static build failed: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Built static site in {out_dir} (api-base={api_base})")
+    extra = " + offline KJV" if include_offline_bible else ""
+    print(f"Built static site in {out_dir} (api-base={api_base}{extra})")
     return 0
 
 
