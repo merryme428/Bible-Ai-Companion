@@ -151,6 +151,12 @@ AI_REQUEST_TIMEOUT_SECONDS = _env_int(
 AI_MAX_OUTPUT_TOKENS = _env_int(
     "AI_MAX_OUTPUT_TOKENS", 4096, minimum=1
 )
+AI_MAX_CONCURRENT_REQUESTS = _env_int(
+    "AI_MAX_CONCURRENT_REQUESTS", 20, minimum=1
+)
+ENABLE_AI_PREVIEW_ENDPOINT = _env_bool(
+    "ENABLE_AI_PREVIEW_ENDPOINT", not IS_PRODUCTION
+)
 
 
 # ---------------------------------------------------------------------------
@@ -250,6 +256,17 @@ if "*" in ALLOWED_HOSTS and IS_PRODUCTION:
 # Proxy addresses whose X-Forwarded-For headers may be trusted.
 TRUSTED_PROXIES = _env_networks("TRUSTED_PROXIES")
 
+# Optional single-IP header set by a verified edge proxy (e.g. Render/Cloudflare).
+# Only consulted when the direct socket peer is inside TRUSTED_PROXIES.
+_ALLOWED_CLIENT_IP_HEADERS = frozenset({"", "true-client-ip", "cf-connecting-ip"})
+TRUSTED_CLIENT_IP_HEADER = _env("TRUSTED_CLIENT_IP_HEADER").lower()
+
+if TRUSTED_CLIENT_IP_HEADER not in _ALLOWED_CLIENT_IP_HEADERS:
+    raise ValueError(
+        "TRUSTED_CLIENT_IP_HEADER must be empty or one of: "
+        "true-client-ip, cf-connecting-ip."
+    )
+
 FORWARDED_ALLOW_IPS = (
     _env("FORWARDED_ALLOW_IPS")
     or ",".join(str(network) for network in TRUSTED_PROXIES)
@@ -268,6 +285,9 @@ MAX_REQUEST_BYTES = _env_int("MAX_REQUEST_BYTES", 1_048_576, minimum=1024)
 # ---------------------------------------------------------------------------
 
 REDIS_URL = _env("REDIS_URL") or None
+RATE_LIMIT_MAX_MEMORY_KEYS = _env_int(
+    "RATE_LIMIT_MAX_MEMORY_KEYS", 10_000, minimum=100
+)
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +298,9 @@ RATE_LIMIT_GUEST_SESSION_PER_MIN = _env_int(
     "RATE_LIMIT_GUEST_SESSION_PER_MIN", 10, minimum=1
 )
 RATE_LIMIT_AI_PER_MIN = _env_int("RATE_LIMIT_AI_PER_MIN", 20, minimum=1)
+RATE_LIMIT_AI_PREVIEW_PER_MIN = _env_int(
+    "RATE_LIMIT_AI_PREVIEW_PER_MIN", 5, minimum=1
+)
 RATE_LIMIT_AI_CONVERSATION_PER_MIN = _env_int(
     "RATE_LIMIT_AI_CONVERSATION_PER_MIN", 10, minimum=1
 )

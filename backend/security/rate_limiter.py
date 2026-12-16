@@ -21,7 +21,7 @@ import secrets
 import threading
 import time
 
-from collections import defaultdict, deque
+from collections import deque
 from math import ceil
 
 from fastapi import HTTPException, Request
@@ -45,9 +45,27 @@ TrustedNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 def get_client_ip(
     request: Request,
-    trusted_proxies: tuple[TrustedNetwork, ...] = settings.TRUSTED_PROXIES,
+    trusted_proxies: tuple[TrustedNetwork, ...] | None = None,
+    trusted_client_ip_header: str | None = None,
 ) -> str:
-    """Return the real client IP without trusting spoofable headers."""
+    """Return the real client IP without trusting spoofable headers.
+
+    Forwarded headers (``X-Forwarded-For`` and an optional verified edge header
+    such as ``True-Client-IP`` / ``CF-Connecting-IP``) are ONLY consulted when
+    the immediate socket peer is inside ``trusted_proxies``. Untrusted direct
+    peers can never spoof their IP via headers.
+    """
+
+    effective_proxies = (
+        settings.TRUSTED_PROXIES
+        if trusted_proxies is None
+        else trusted_proxies
+    )
+    effective_header = (
+        settings.TRUSTED_CLIENT_IP_HEADER
+        if trusted_client_ip_header is None
+        else trusted_client_ip_header
+    ).strip().lower()
 
     peer = request.client.host if request.client else "unknown"
 
@@ -56,11 +74,24 @@ def get_client_ip(
     except ValueError:
         return peer
 
-    if not trusted_proxies:
+    if not effective_proxies:
         return str(peer_ip)
 
-    if not any(peer_ip in network for network in trusted_proxies):
+    if not any(peer_ip in network for network in effective_proxies):
         return str(peer_ip)
+
+    # Optional single-IP header explicitly opted into after verifying that the
+    # edge proxy overwrites client-supplied values (e.g. Render/Cloudflare).
+    if effective_header:
+        raw_edge_ip = (request.headers.get(effective_header) or "").strip()
+        if raw_edge_ip:
+            try:
+                edge_ip = ipaddress.ip_address(raw_edge_ip)
+            except ValueError:
+                pass
+            else:
+                if not any(edge_ip in network for network in effective_proxies):
+                    return str(edge_ip)
 
     forwarded = request.headers.get("x-forwarded-for", "")
     candidates = [item.strip() for item in forwarded.split(",") if item.strip()]
@@ -73,7 +104,7 @@ def get_client_ip(
         except ValueError:
             continue
 
-        if not any(candidate_ip in network for network in trusted_proxies):
+        if not any(candidate_ip in network for network in effective_proxies):
             return str(candidate_ip)
 
     return str(peer_ip)
@@ -84,9 +115,10 @@ def get_client_ip(
 # ---------------------------------------------------------------------------
 
 class InMemoryRateLimiter:
-    """Sliding-window limiter based on client IP.
+    """Bounded sliding-window limiter based on client IP.
 
-    Intended for local development and single-process deployments.
+    Intended for local development, single-process deployments, and brief
+    failover when Redis is temporarily unreachable.
     """
 
     def __init__(
@@ -94,17 +126,27 @@ class InMemoryRateLimiter:
         max_requests: int,
         window_seconds: int,
         name: str = "default",
+        max_keys: int | None = None,
     ) -> None:
         if max_requests < 1 or window_seconds < 1:
             raise ValueError(
                 "Rate limit values must be greater than zero."
             )
 
+        effective_max_keys = (
+            settings.RATE_LIMIT_MAX_MEMORY_KEYS
+            if max_keys is None
+            else max_keys
+        )
+        if effective_max_keys < 1:
+            raise ValueError("max_keys must be greater than zero.")
+
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.name = name
+        self.max_keys = effective_max_keys
 
-        self.requests: defaultdict[str, deque[float]] = defaultdict(deque)
+        self.requests: dict[str, deque[float]] = {}
         self.lock = threading.Lock()
         self.last_cleanup = 0.0
 
@@ -115,6 +157,14 @@ class InMemoryRateLimiter:
             headers={"Retry-After": str(retry_after)},
         )
 
+    def _prune_expired_locked(self, cutoff: float) -> None:
+        for ip, timestamps in list(self.requests.items()):
+            while timestamps and timestamps[0] <= cutoff:
+                timestamps.popleft()
+
+            if not timestamps:
+                del self.requests[ip]
+
     def __call__(self, request: Request) -> None:
         client_ip = get_client_ip(request)
 
@@ -124,16 +174,20 @@ class InMemoryRateLimiter:
         with self.lock:
             # Periodically remove expired client records.
             if now - self.last_cleanup >= self.window_seconds:
-                for ip, timestamps in list(self.requests.items()):
-                    while timestamps and timestamps[0] <= cutoff:
-                        timestamps.popleft()
-
-                    if not timestamps:
-                        del self.requests[ip]
-
+                self._prune_expired_locked(cutoff)
                 self.last_cleanup = now
 
-            timestamps = self.requests[client_ip]
+            timestamps = self.requests.get(client_ip)
+            if timestamps is None:
+                if len(self.requests) >= self.max_keys:
+                    self._prune_expired_locked(cutoff)
+                    self.last_cleanup = now
+                    while len(self.requests) >= self.max_keys:
+                        oldest_ip = next(iter(self.requests))
+                        del self.requests[oldest_ip]
+
+                timestamps = deque()
+                self.requests[client_ip] = timestamps
 
             # Remove expired requests for this client.
             while timestamps and timestamps[0] <= cutoff:
@@ -180,6 +234,62 @@ return {1, count + 1}
 
 _redis_client = None
 
+# Shared degraded-mode telemetry for Redis rate-limiter monitoring.
+_DEGRADED_LOG_INTERVAL_SECONDS = 60.0
+_health_lock = threading.Lock()
+_degraded_limiters: set[str] = set()
+_fallback_events_total = 0
+_last_redis_error_type: str | None = None
+_last_redis_error_at: float | None = None
+
+
+def _record_redis_degraded(name: str, error_type: str) -> bool:
+    """Mark a limiter degraded and return True on healthy -> degraded transition."""
+
+    global _fallback_events_total, _last_redis_error_type, _last_redis_error_at
+
+    with _health_lock:
+        transitioned = name not in _degraded_limiters
+        _degraded_limiters.add(name)
+        _fallback_events_total += 1
+        _last_redis_error_type = error_type
+        _last_redis_error_at = time.time()
+        return transitioned
+
+
+def _record_redis_recovered(name: str) -> bool:
+    """Clear degraded state for a limiter and return True if it just recovered."""
+
+    with _health_lock:
+        if name in _degraded_limiters:
+            _degraded_limiters.discard(name)
+            return True
+        return False
+
+
+def get_rate_limiter_status() -> dict[str, object]:
+    """Return non-sensitive rate-limiter backend health for monitoring."""
+
+    with _health_lock:
+        degraded = bool(_degraded_limiters)
+        return {
+            "backend": "redis" if settings.REDIS_URL else "memory",
+            "degraded": degraded,
+            "fallback_events": _fallback_events_total,
+        }
+
+
+def reset_rate_limiter_status() -> None:
+    """Reset degraded-mode counters (used by tests)."""
+
+    global _fallback_events_total, _last_redis_error_type, _last_redis_error_at
+
+    with _health_lock:
+        _degraded_limiters.clear()
+        _fallback_events_total = 0
+        _last_redis_error_type = None
+        _last_redis_error_at = None
+
 
 def get_redis_client(url: str):
     """Create the shared async Redis client on first use."""
@@ -221,7 +331,14 @@ async def close_redis() -> None:
 
 
 class RedisRateLimiter:
-    """Sliding-window limiter backed by Redis sorted sets."""
+    """Sliding-window limiter backed by Redis sorted sets.
+
+    When Redis is temporarily unreachable, falls back to a process-local
+    :class:`InMemoryRateLimiter` while emitting high-visibility state-transition
+    logs and updating :func:`get_rate_limiter_status`. For expensive endpoints
+    (``strict_fallback=True``, such as AI generation), the fallback limit is
+    tightened per worker so a Redis outage cannot silently multiply AI quotas.
+    """
 
     def __init__(
         self,
@@ -229,6 +346,9 @@ class RedisRateLimiter:
         max_requests: int,
         window_seconds: int,
         redis_url: str,
+        *,
+        strict_fallback: bool = False,
+        fallback_max_requests: int | None = None,
     ) -> None:
         if max_requests < 1 or window_seconds < 1:
             raise ValueError(
@@ -239,10 +359,22 @@ class RedisRateLimiter:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.redis_url = redis_url
+        self.strict_fallback = strict_fallback
+        self._last_degraded_log = 0.0
+
+        if fallback_max_requests is not None:
+            effective_fallback_limit = max(1, int(fallback_max_requests))
+        elif strict_fallback:
+            divisor = max(2, settings.WORKERS)
+            effective_fallback_limit = max(1, max_requests // divisor)
+        else:
+            effective_fallback_limit = max_requests
+
+        self.fallback_max_requests = effective_fallback_limit
 
         # Used only if Redis is temporarily unreachable.
         self.fallback = InMemoryRateLimiter(
-            max_requests=max_requests,
+            max_requests=effective_fallback_limit,
             window_seconds=window_seconds,
             name=f"{name}:fallback",
         )
@@ -270,14 +402,38 @@ class RedisRateLimiter:
                 member,
             )
         except Exception as error:
-            # Availability guard: a Redis outage must not lock every client
-            # out of the API. Fall back to the local limiter and keep going.
-            logger.warning(
-                "Redis rate limiter unavailable (%s); using in-memory fallback.",
-                type(error).__name__,
-            )
+            # Availability guard with explicit monitoring and stricter fallback
+            # limits on expensive AI endpoints.
+            error_type = type(error).__name__
+            transitioned = _record_redis_degraded(self.name, error_type)
+            now_mono = time.monotonic()
+
+            if transitioned:
+                logger.error(
+                    "Redis rate limiter '%s' entered DEGRADED in-memory "
+                    "fallback (%s; fallback_max_requests=%d/%ds).",
+                    self.name,
+                    error_type,
+                    self.fallback_max_requests,
+                    self.window_seconds,
+                )
+                self._last_degraded_log = now_mono
+            elif now_mono - self._last_degraded_log >= _DEGRADED_LOG_INTERVAL_SECONDS:
+                logger.warning(
+                    "Redis rate limiter '%s' remains in DEGRADED fallback (%s).",
+                    self.name,
+                    error_type,
+                )
+                self._last_degraded_log = now_mono
+
             self.fallback(request)
             return
+
+        if _record_redis_recovered(self.name):
+            logger.info(
+                "Redis rate limiter '%s' recovered; resuming shared Redis counters.",
+                self.name,
+            )
 
         if int(allowed) == 1:
             return
@@ -297,6 +453,8 @@ def build_rate_limiter(
     name: str,
     max_requests: int,
     window_seconds: int,
+    *,
+    strict_fallback: bool = False,
 ):
     """Return the best limiter available for the current configuration."""
 
@@ -306,6 +464,7 @@ def build_rate_limiter(
             max_requests=max_requests,
             window_seconds=window_seconds,
             redis_url=settings.REDIS_URL,
+            strict_fallback=strict_fallback,
         )
 
     return InMemoryRateLimiter(

@@ -1,10 +1,9 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from database.db_connection import get_db
+from database.db_connection import db_session_scope
 from backend.guest_sessions.guest_service import get_current_guest
 from backend.notes.schemas import NoteUpdate
 from backend.notes.note_service import validate_note_reference
@@ -18,9 +17,9 @@ router = APIRouter()
 async def update_note(
     note_id: int,
     request: NoteUpdate,
+    http_request: Request,
     _: None = Depends(write_api_limit),
     guest_id: int = Depends(get_current_guest),
-    db: Session = Depends(get_db)
 ):
 
     if request.book_id:
@@ -31,69 +30,70 @@ async def update_note(
             request.translation_code,
         )
 
-    try:
-        result = db.execute(
-            text("""
-                UPDATE notes
-                SET
-                    title = :title,
-                    content = :content,
-                    translation_code = :translation_code,
-                    book_id = :book_id,
-                    chapter_number = :chapter_number,
-                    verse_number = :verse_number
-                WHERE id = :note_id
-                  AND guest_session_id = :guest_id
-            """),
-            {
-                "note_id": note_id,
-                "guest_id": guest_id,
-                "title": request.title,
-                "content": request.content,
-                "translation_code": request.translation_code,
-                "book_id": request.book_id,
-                "chapter_number": request.chapter_number,
-                "verse_number": request.verse_number
-            }
-        )
-
-        if result.rowcount == 0:
-            exists = db.execute(
+    with db_session_scope(http_request) as db:
+        try:
+            result = db.execute(
                 text("""
-                    SELECT id
-                    FROM notes
+                    UPDATE notes
+                    SET
+                        title = :title,
+                        content = :content,
+                        translation_code = :translation_code,
+                        book_id = :book_id,
+                        chapter_number = :chapter_number,
+                        verse_number = :verse_number
                     WHERE id = :note_id
                       AND guest_session_id = :guest_id
-                    LIMIT 1
                 """),
                 {
                     "note_id": note_id,
-                    "guest_id": guest_id
+                    "guest_id": guest_id,
+                    "title": request.title,
+                    "content": request.content,
+                    "translation_code": request.translation_code,
+                    "book_id": request.book_id,
+                    "chapter_number": request.chapter_number,
+                    "verse_number": request.verse_number
                 }
-            ).first()
+            )
 
-            if not exists:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Note not found."
-                )
+            if result.rowcount == 0:
+                exists = db.execute(
+                    text("""
+                        SELECT id
+                        FROM notes
+                        WHERE id = :note_id
+                          AND guest_session_id = :guest_id
+                        LIMIT 1
+                    """),
+                    {
+                        "note_id": note_id,
+                        "guest_id": guest_id
+                    }
+                ).first()
 
-        db.commit()
+                if not exists:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Note not found."
+                    )
 
-        return {
-            "status": "success",
-            "message": "Note updated successfully.",
-            "note_id": note_id
-        }
+            db.commit()
 
-    except HTTPException:
-        db.rollback()
-        raise
+            return {
+                "status": "success",
+                "message": "Note updated successfully.",
+                "note_id": note_id
+            }
 
-    except SQLAlchemyError:
-        db.rollback()
+        except HTTPException:
+            db.rollback()
+            raise
 
-        raise HTTPException(
-            status_code=503,
-            detail="Unable to update note."
-        )
+        except SQLAlchemyError:
+            db.rollback()
+
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to update note."
+            )

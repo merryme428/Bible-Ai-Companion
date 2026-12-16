@@ -16,8 +16,9 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from backend import settings
+from backend.guest_sessions.guest_service import get_current_guest
 from backend.main import app
-from backend.security.rate_limit_config import ai_question_limit
+from backend.security.rate_limit_config import ai_preview_limit
 from backend.security.rate_limiter import InMemoryRateLimiter, get_client_ip
 
 
@@ -62,26 +63,29 @@ def test_security_headers() -> None:
 
 
 def test_validation_errors_are_sanitized() -> None:
-    # /api/ai/ask needs no guest session, so validation runs without a DB.
-    with TestClient(app) as client:
-        response = client.post(
-            "/api/ai/ask",
-            json={
-                "question": "SENSITIVE-MARKER-123",
-                "book": "JHN",
-                "chapter": 999,
-            },
-        )
+    app.dependency_overrides[get_current_guest] = lambda: 1
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/ai/ask",
+                json={
+                    "question": "SENSITIVE-MARKER-123",
+                    "book": "JHN",
+                    "chapter": 999,
+                },
+            )
 
-        assert response.status_code == 422
+            assert response.status_code == 422
 
-        body = response.json()
-        serialized = str(body)
+            body = response.json()
+            serialized = str(body)
 
-        assert "input" not in serialized
-        assert "ctx" not in serialized
-        assert "999" not in serialized
-        assert "SENSITIVE-MARKER-123" not in serialized
+            assert "input" not in serialized
+            assert "ctx" not in serialized
+            assert "999" not in serialized
+            assert "SENSITIVE-MARKER-123" not in serialized
+    finally:
+        app.dependency_overrides.pop(get_current_guest, None)
 
 
 def test_protected_endpoint_requires_session() -> None:
@@ -132,8 +136,10 @@ def test_endpoint_rate_limit_returns_429_headers() -> None:
         name="endpoint-test",
     )
 
-    # Override the shared limiter so this test does not affect other checks.
-    app.dependency_overrides[ai_question_limit] = limiter
+    # Override the shared limiter and guest auth so this test runs offline
+    # without touching the database or other checks.
+    app.dependency_overrides[ai_preview_limit] = limiter
+    app.dependency_overrides[get_current_guest] = lambda: 1
 
     try:
         with TestClient(app) as client:
@@ -148,7 +154,8 @@ def test_endpoint_rate_limit_returns_429_headers() -> None:
             assert response.headers["retry-after"]
             assert response.headers["x-content-type-options"] == "nosniff"
     finally:
-        app.dependency_overrides.pop(ai_question_limit, None)
+        app.dependency_overrides.pop(ai_preview_limit, None)
+        app.dependency_overrides.pop(get_current_guest, None)
 
 
 def test_forwarded_for_only_trusted_from_proxies() -> None:

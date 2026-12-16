@@ -1,10 +1,9 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from database.db_connection import get_db
+from database.db_connection import db_session_scope
 from backend.guest_sessions.guest_service import get_current_guest
 from backend.bible_api import (
     extract_simple_verse_numbers,
@@ -21,9 +20,9 @@ router = APIRouter()
 @router.post("/")
 async def create_highlight(
     request: HighlightCreate,
+    http_request: Request,
     _: None = Depends(highlight_creation_limit),
     guest_id: int = Depends(get_current_guest),
-    db: Session = Depends(get_db)
 ):
 
     # Verify the requested Bible chapter in the selected translation.
@@ -42,63 +41,64 @@ async def create_highlight(
             detail="The selected Bible verse does not exist."
         )
 
-    try:
-        result = db.execute(
-            text("""
-                INSERT INTO highlights (
-                    guest_session_id,
-                    translation_code,
-                    book_id,
-                    chapter_number,
-                    verse_number,
-                    highlight_color
-                )
-                VALUES (
-                    :guest_id,
-                    :translation_code,
-                    :book_id,
-                    :chapter_number,
-                    :verse_number,
-                    :highlight_color
-                )
-            """),
-            {
-                "guest_id": guest_id,
-                "translation_code": request.translation_code,
-                "book_id": request.book_id,
-                "chapter_number": request.chapter_number,
-                "verse_number": request.verse_number,
+    with db_session_scope(http_request) as db:
+        try:
+            result = db.execute(
+                text("""
+                    INSERT INTO highlights (
+                        guest_session_id,
+                        translation_code,
+                        book_id,
+                        chapter_number,
+                        verse_number,
+                        highlight_color
+                    )
+                    VALUES (
+                        :guest_id,
+                        :translation_code,
+                        :book_id,
+                        :chapter_number,
+                        :verse_number,
+                        :highlight_color
+                    )
+                """),
+                {
+                    "guest_id": guest_id,
+                    "translation_code": request.translation_code,
+                    "book_id": request.book_id,
+                    "chapter_number": request.chapter_number,
+                    "verse_number": request.verse_number,
+                    "highlight_color": request.highlight_color
+                }
+            )
+
+            highlight_id = result.lastrowid
+            db.commit()
+
+            return {
+                "status": "success",
+                "message": "Bible verse highlighted successfully.",
+                "highlight_id": highlight_id,
+                "reference": (
+                    f"{request.book_id} "
+                    f"{request.chapter_number}:"
+                    f"{request.verse_number}"
+                ),
                 "highlight_color": request.highlight_color
             }
-        )
 
-        highlight_id = result.lastrowid
-        db.commit()
+        except IntegrityError:
+            db.rollback()
 
-        return {
-            "status": "success",
-            "message": "Bible verse highlighted successfully.",
-            "highlight_id": highlight_id,
-            "reference": (
-                f"{request.book_id} "
-                f"{request.chapter_number}:"
-                f"{request.verse_number}"
-            ),
-            "highlight_color": request.highlight_color
-        }
+            raise HTTPException(
+                status_code=409,
+                detail="This verse is already highlighted."
+            )
 
-    except IntegrityError:
-        db.rollback()
+        except SQLAlchemyError:
+            db.rollback()
 
-        raise HTTPException(
-            status_code=409,
-            detail="This verse is already highlighted."
-        )
-
-    except SQLAlchemyError:
-        db.rollback()
-
-        raise HTTPException(
-            status_code=503,
-            detail="Unable to save highlight."
-        )
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to save highlight."
+            )

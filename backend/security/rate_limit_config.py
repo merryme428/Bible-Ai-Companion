@@ -33,6 +33,14 @@ ai_question_limit = build_rate_limiter(
     "ai_question",
     settings.RATE_LIMIT_AI_PER_MIN,
     60,
+    strict_fallback=True,
+)
+
+ai_preview_limit = build_rate_limiter(
+    "ai_preview",
+    settings.RATE_LIMIT_AI_PREVIEW_PER_MIN,
+    60,
+    strict_fallback=True,
 )
 
 
@@ -129,6 +137,7 @@ conversation_creation_limit = build_rate_limiter(
     "ai_conversation_create",
     settings.RATE_LIMIT_AI_CONVERSATION_PER_MIN,
     60,
+    strict_fallback=True,
 )
 
 
@@ -140,4 +149,5 @@ user_message_creation_limit = build_rate_limiter(
     "ai_message_create",
     settings.RATE_LIMIT_AI_MESSAGE_PER_MIN,
     60,
+    strict_fallback=True,
 )

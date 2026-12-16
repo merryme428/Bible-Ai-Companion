@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from backend import settings
 from backend.ai_service import create_ai_preview
 from backend.bible_ids import (
     DEFAULT_TRANSLATION,
     normalize_translation_code,
 )
+from backend.guest_sessions.guest_service import get_current_guest
 from backend.security.rate_limit_config import (
-    ai_question_limit
+    ai_preview_limit,
 )
 
 router = APIRouter(
@@ -87,10 +89,14 @@ class AIAnswer(BaseModel):
     scripture: ScriptureContext
 
 
+_AI_PREVIEW_MAX_OUTPUT_TOKENS = 1024
+
+
 @router.post("/ask", response_model=AIAnswer)
 async def ask_ai(
     request: AIQuestion,
-    _: None = Depends(ai_question_limit)
+    _: None = Depends(ai_preview_limit),
+    _guest_id: int = Depends(get_current_guest),
 ):
 
     result = await create_ai_preview(
@@ -99,6 +105,10 @@ async def ask_ai(
         chapter=request.chapter,
         verse=request.verse,
         translation=request.translation or DEFAULT_TRANSLATION,
+        max_output_tokens=min(
+            settings.AI_MAX_OUTPUT_TOKENS,
+            _AI_PREVIEW_MAX_OUTPUT_TOKENS,
+        ),
     )
 
     return result

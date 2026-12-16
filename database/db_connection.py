@@ -1,11 +1,12 @@
 
+from contextlib import contextmanager
 import sys
-
+from collections.abc import Iterator
 from pathlib import Path
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 from sqlalchemy.exc import SQLAlchemyError
 
 # Allow `python database/db_connection.py` to keep working when the file is
@@ -64,15 +65,53 @@ SessionLocal = sessionmaker(
 Base = declarative_base()
 
 
-# Database dependency for FastAPI routes. FastAPI caches this dependency per
-# request, so nested dependencies (e.g. get_current_guest) share one session.
-def get_db():
-    db = SessionLocal()
+@contextmanager
+def open_db_session() -> Iterator[Session]:
+    """Open and cleanly close a short-lived database session."""
 
+    db = SessionLocal()
     try:
         yield db
     finally:
         db.close()
+
+
+@contextmanager
+def db_session_scope(request=None) -> Iterator[Session]:
+    """Open a fresh short-lived DB session, honoring FastAPI dependency overrides.
+
+    Use this around discrete database operations in ``async`` routes that also
+    perform external HTTP/AI I/O so no SQLAlchemy ``Session`` or pooled DB
+    connection is ever held open across an ``await``.
+    """
+
+    provider = None
+    if request is not None:
+        app = getattr(request, "app", None)
+        overrides = getattr(app, "dependency_overrides", None) or {}
+        provider = overrides.get(get_db)
+
+    if provider is None:
+        with open_db_session() as db:
+            yield db
+        return
+
+    gen = provider()
+    db = next(gen)
+    try:
+        yield db
+    finally:
+        try:
+            next(gen)
+        except StopIteration:
+            pass
+
+
+# Database dependency for FastAPI routes. FastAPI caches this dependency per
+# request, so nested dependencies share one session on pure-DB routes.
+def get_db():
+    with open_db_session() as db:
+        yield db
 
 
 # Standalone connection test

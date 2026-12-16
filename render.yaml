@@ -3,6 +3,9 @@ services:
   - type: web
     name: bible-ai-companion
     runtime: python
+    # Keep region identical to sheeps-ratelimit so internal Key Value traffic
+    # stays in-region with lowest latency. Update both if deployed elsewhere.
+    region: oregon
     buildCommand: pip install -r backend/requirements.txt
     startCommand: python -m backend.run
     healthCheckPath: /api/health
@@ -13,12 +16,26 @@ services:
         value: "false"
       - key: ENABLE_DOCS
         value: "false"
+      - key: ENABLE_AI_PREVIEW_ENDPOINT
+        value: "false"
       - key: HOST
         value: 0.0.0.0
       - key: COOKIE_SECURE
         value: "true"
       - key: COOKIE_SAMESITE
         value: none
+      # Render reverse proxy runs inside internal RFC 1918 networks.
+      # Verify the observed X-Forwarded-For / True-Client-IP hop topology on
+      # staging before enabling TRUSTED_CLIENT_IP_HEADER.
+      - key: TRUSTED_PROXIES
+        value: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1
+      - key: FORWARDED_ALLOW_IPS
+        value: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: sheeps-ratelimit
+          property: connectionString
       # Update this if you attach a custom domain to the static site.
       # Using a static string here avoids a circular fromService loop with sheeps-companion.
       - key: ALLOWED_ORIGINS
@@ -49,6 +66,17 @@ services:
         value: sheeps_db
       - key: DB_SSL
         value: "true"
+
+  # Shared rate-limit backend (Render Key Value / Redis-compatible).
+  # IMPORTANT: `plan: free` is for STAGING verification only (no persistence,
+  # lower connection/uptime guarantees). Upgrade to `starter` or higher for
+  # permanent production reliability.
+  - type: keyvalue
+    name: sheeps-ratelimit
+    region: oregon
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: [] # Internal Render services only; never expose publicly.
 
   # Static frontend site
   - type: web

@@ -1,14 +1,14 @@
 
 import asyncio
 import logging
-from weakref import WeakValueDictionary
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from database.db_connection import get_db
+from backend import settings
+from database.db_connection import db_session_scope
 from backend.guest_sessions.guest_service import get_current_guest
 
 from backend.ai_service import AIServiceError, create_ai_chat_reply
@@ -49,6 +49,20 @@ router = APIRouter()
 # Per-(conversation_id, user_message_id) locks prevent concurrent retry
 # requests from generating or inserting duplicate assistant messages.
 _generation_locks: WeakValueDictionary[tuple[int, int], asyncio.Lock] = WeakValueDictionary()
+
+# Bounded concurrency semaphore per event loop so bursts of slow external AI
+# calls cannot exhaust worker memory or file descriptors.
+_ai_semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
+_AI_SEMAPHORE_ACQUIRE_TIMEOUT_SECONDS = 2.0
+
+
+def _ai_concurrency_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _ai_semaphores.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(settings.AI_MAX_CONCURRENT_REQUESTS)
+        _ai_semaphores[loop] = sem
+    return sem
 
 
 def _lock_for_message(conversation_id: int, user_message_id: int) -> asyncio.Lock:
@@ -126,7 +140,7 @@ def _build_generation_http_error(
 
 async def _generate_and_persist_reply(
     *,
-    db: Session,
+    http_request: Request,
     conversation_id: int,
     guest_id: int,
     user_message: dict,
@@ -136,38 +150,84 @@ async def _generate_and_persist_reply(
     user_message_id = int(user_message["id"])
 
     async with _lock_for_message(conversation_id, user_message_id):
-        existing = get_following_message(db, conversation_id, user_message_id)
-        if existing is not None:
-            if existing["role"] == "assistant":
-                return {
-                    "status": "success",
-                    "message": success_message,
-                    "data": dict(user_message),
-                    "assistant_message": _format_assistant_record(existing),
-                    "scripture": [],
-                }
+        # Short-lived session 1: check for an existing reply and load prompt
+        # context. This session is closed completely BEFORE any external HTTP
+        # or AI await so pooled DB connections are never held idle.
+        try:
+            with db_session_scope(http_request) as db:
+                existing = get_following_message(db, conversation_id, user_message_id)
+                if existing is not None:
+                    if existing["role"] == "assistant":
+                        return {
+                            "status": "success",
+                            "message": success_message,
+                            "data": dict(user_message),
+                            "assistant_message": _format_assistant_record(existing),
+                            "scripture": [],
+                        }
 
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "message_superseded",
+                            "message": "Only the latest unanswered message can be retried.",
+                            "retryable": False,
+                            "conversation_id": conversation_id,
+                            "user_message_id": user_message_id,
+                        },
+                    )
+
+                history = get_conversation_history(db, conversation_id)
+                previous = get_last_scripture_citations(db, conversation_id)
+        except HTTPException:
+            raise
+        except SQLAlchemyError as error:
+            logger.error(
+                "AI context load failed (%s)",
+                type(error).__name__,
+            )
             raise HTTPException(
-                status_code=409,
+                status_code=503,
                 detail={
-                    "code": "message_superseded",
-                    "message": "Only the latest unanswered message can be retried.",
-                    "retryable": False,
+                    "code": "database_error",
+                    "message": "Your message was saved, but conversation context could not be loaded. Please retry.",
+                    "retryable": True,
                     "conversation_id": conversation_id,
                     "user_message_id": user_message_id,
                 },
-            )
+            ) from error
 
-        history = get_conversation_history(db, conversation_id)
+        previous_passages = (
+            previous.get("passages", [])
+            if isinstance(previous, dict)
+            else []
+        )
+
+        # External async I/O phase: zero DB sessions or pooled connections are
+        # held open while calling Bible or AI providers.
+        semaphore = _ai_concurrency_semaphore()
+        try:
+            await asyncio.wait_for(
+                semaphore.acquire(),
+                timeout=_AI_SEMAPHORE_ACQUIRE_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError as error:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ai_busy",
+                    "message": (
+                        "Sheep's AI is handling many requests right now. "
+                        "Your message was saved — please retry in a moment."
+                    ),
+                    "retryable": True,
+                    "conversation_id": conversation_id,
+                    "user_message_id": user_message_id,
+                },
+                headers={"Retry-After": "5"},
+            ) from error
 
         try:
-            previous = get_last_scripture_citations(db, conversation_id)
-            previous_passages = (
-                previous.get("passages", [])
-                if isinstance(previous, dict)
-                else []
-            )
-
             scripture_contexts = await build_chat_scripture_context(
                 user_message["content"],
                 previous_passages,
@@ -198,16 +258,14 @@ async def _generate_and_persist_reply(
         except Exception as error:
             # Keep the committed user message intact without writing a fake
             # assistant reply; return a structured error so the client can retry.
-            db.rollback()
-
             logger.error(
                 "AI reply generation failed (%s)",
                 type(error).__name__,
             )
 
             # Provider exceptions can echo request metadata; keep their raw
-            # tracebacks out of application logs. Non-provider errors (for
-            # example a database failure) still get full debug detail.
+            # tracebacks out of application logs. Non-provider errors still
+            # get full debug detail.
             if not isinstance(error, AIServiceError):
                 logger.debug(
                     "AI reply generation failure detail",
@@ -219,40 +277,47 @@ async def _generate_and_persist_reply(
                 conversation_id=conversation_id,
                 user_message_id=user_message_id,
             ) from error
+        finally:
+            semaphore.release()
 
-        # Re-check before inserting so a duplicate assistant message is never saved.
-        existing_after = get_following_message(db, conversation_id, user_message_id)
-        if existing_after is not None and existing_after["role"] == "assistant":
-            return {
-                "status": "success",
-                "message": success_message,
-                "data": dict(user_message),
-                "assistant_message": _format_assistant_record(existing_after),
-                "scripture": scripture_contexts,
-            }
-
+        # Short-lived session 2: re-check for duplicates and persist the reply.
         try:
-            assistant_id = save_assistant_message(
-                db,
-                conversation_id,
-                guest_id,
-                reply_text,
-                citations,
-            )
+            with db_session_scope(http_request) as db:
+                existing_after = get_following_message(db, conversation_id, user_message_id)
+                if existing_after is not None and existing_after["role"] == "assistant":
+                    return {
+                        "status": "success",
+                        "message": success_message,
+                        "data": dict(user_message),
+                        "assistant_message": _format_assistant_record(existing_after),
+                        "scripture": scripture_contexts,
+                    }
 
-            assistant_message = _format_assistant_record(
-                get_message(db, conversation_id, assistant_id)
-            )
+                try:
+                    assistant_id = save_assistant_message(
+                        db,
+                        conversation_id,
+                        guest_id,
+                        reply_text,
+                        citations,
+                    )
 
-            db.commit()
+                    assistant_message = _format_assistant_record(
+                        get_message(db, conversation_id, assistant_id)
+                    )
+
+                    db.commit()
+                except HTTPException:
+                    db.rollback()
+                    raise
+                except SQLAlchemyError:
+                    db.rollback()
+                    raise
 
         except HTTPException:
-            db.rollback()
             raise
 
         except SQLAlchemyError:
-            db.rollback()
-
             raise HTTPException(
                 status_code=503,
                 detail={
@@ -277,10 +342,10 @@ async def _generate_and_persist_reply(
 async def create_message(
     conversation_id: int,
     request: UserMessageCreate,
+    http_request: Request,
     _: None = Depends(user_message_creation_limit),
     _ai: None = Depends(ai_question_limit),
     guest_id: int = Depends(get_current_guest),
-    db: Session = Depends(get_db)
 ):
 
     if request.translation is not None:
@@ -289,73 +354,78 @@ async def create_message(
     else:
         translation_id = DEFAULT_TRANSLATION
 
-    # Persist the user's message before calling the AI. If Gemini or the
-    # Bible API fails, the message the user typed is preserved in the DB.
+    # Short-lived session: persist the user's message before calling the AI.
+    # If Gemini or the Bible API fails, the message is preserved in the DB.
     try:
-        get_owned_conversation(
-            db,
-            conversation_id,
-            guest_id
-        )
-
-        result = db.execute(
-            text("""
-                INSERT INTO ai_messages (
+        with db_session_scope(http_request) as db:
+            try:
+                get_owned_conversation(
+                    db,
                     conversation_id,
-                    role,
-                    content
+                    guest_id
                 )
-                VALUES (
-                    :conversation_id,
-                    'user',
-                    :content
+
+                result = db.execute(
+                    text("""
+                        INSERT INTO ai_messages (
+                            conversation_id,
+                            role,
+                            content
+                        )
+                        VALUES (
+                            :conversation_id,
+                            'user',
+                            :content
+                        )
+                    """),
+                    {
+                        "conversation_id": conversation_id,
+                        "content": request.content
+                    }
                 )
-            """),
-            {
-                "conversation_id": conversation_id,
-                "content": request.content
-            }
-        )
 
-        message_id = result.lastrowid
+                message_id = result.lastrowid
 
-        db.execute(
-            text("""
-                UPDATE ai_conversations
-                SET updated_at = CURRENT_TIMESTAMP
-                WHERE id = :conversation_id
-                  AND guest_session_id = :guest_id
-            """),
-            {
-                "conversation_id": conversation_id,
-                "guest_id": guest_id
-            }
-        )
+                db.execute(
+                    text("""
+                        UPDATE ai_conversations
+                        SET updated_at = CURRENT_TIMESTAMP
+                        WHERE id = :conversation_id
+                          AND guest_session_id = :guest_id
+                    """),
+                    {
+                        "conversation_id": conversation_id,
+                        "guest_id": guest_id
+                    }
+                )
 
-        db.commit()
+                db.commit()
 
-        user_message = dict(
-            get_message(
-                db,
-                conversation_id,
-                message_id
-            )
-        )
+                user_message = dict(
+                    get_message(
+                        db,
+                        conversation_id,
+                        message_id
+                    )
+                )
+            except HTTPException:
+                db.rollback()
+                raise
+            except SQLAlchemyError:
+                db.rollback()
+                raise
 
     except HTTPException:
-        db.rollback()
         raise
 
     except SQLAlchemyError:
-        db.rollback()
-
         raise HTTPException(
             status_code=503,
             detail="Unable to save message."
         )
 
     return await _generate_and_persist_reply(
-        db=db,
+        http_request=http_request,
         conversation_id=conversation_id,
         guest_id=guest_id,
         user_message=user_message,
@@ -368,9 +438,9 @@ async def create_message(
 async def retry_message(
     conversation_id: int,
     message_id: int,
+    http_request: Request,
     _: None = Depends(ai_question_limit),
     guest_id: int = Depends(get_current_guest),
-    db: Session = Depends(get_db),
     request: UserMessageRetry | None = None,
 ):
     """Retry AI generation for a saved user message without duplicating either side."""
@@ -382,30 +452,30 @@ async def retry_message(
         translation_id = meta["id"]
 
     try:
-        get_owned_conversation(db, conversation_id, guest_id)
-        user_message = get_message(db, conversation_id, message_id)
+        with db_session_scope(http_request) as db:
+            get_owned_conversation(db, conversation_id, guest_id)
+            user_message = get_message(db, conversation_id, message_id)
 
-        if user_message is None:
-            raise HTTPException(status_code=404, detail="Message not found.")
+            if user_message is None:
+                raise HTTPException(status_code=404, detail="Message not found.")
 
-        if user_message["role"] != "user":
-            raise HTTPException(
-                status_code=400,
-                detail="Only user messages can be retried.",
-            )
+            if user_message["role"] != "user":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Only user messages can be retried.",
+                )
 
-        user_message_dict = dict(user_message)
+            user_message_dict = dict(user_message)
     except HTTPException:
         raise
     except SQLAlchemyError:
-        db.rollback()
         raise HTTPException(
             status_code=503,
             detail="Unable to load message for retry.",
         )
 
     return await _generate_and_persist_reply(
-        db=db,
+        http_request=http_request,
         conversation_id=conversation_id,
         guest_id=guest_id,
         user_message=user_message_dict,

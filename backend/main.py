@@ -25,7 +25,7 @@ from backend.security.http_security import (
     security_headers,
 )
 from backend.security.rate_limit_config import health_limit
-from backend.security.rate_limiter import close_redis
+from backend.security.rate_limiter import close_redis, get_rate_limiter_status
 
 from backend.bookmarks import router as bookmarks_router
 from backend.guest_sessions import router as guest_router
@@ -132,7 +132,8 @@ app.add_middleware(SecurityHeadersMiddleware)
 # ---------------------------------------------------------------------------
 
 app.include_router(bible_router)
-app.include_router(ai_router)
+if settings.ENABLE_AI_PREVIEW_ENDPOINT:
+    app.include_router(ai_router)
 app.include_router(guest_router)
 app.include_router(bookmarks_router)
 app.include_router(highlights_router)
@@ -243,9 +244,14 @@ def api_home():
 
 @app.get("/api/health")
 def health_check():
+    limiter_status = get_rate_limiter_status()
     return {
         "status": "healthy",
         "application": "Sheep's API",
+        "rate_limiter": {
+            "backend": limiter_status["backend"],
+            "degraded": limiter_status["degraded"],
+        },
     }
 
 

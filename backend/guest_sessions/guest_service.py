@@ -3,12 +3,12 @@ import hashlib
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from database.db_connection import get_db
+from database.db_connection import db_session_scope
 from backend import settings
 
 
@@ -80,11 +80,8 @@ def set_session_cookie(response, token: str):
 # REUSABLE GUEST VALIDATION
 # ==========================================
 
-def get_current_guest(
-    request: Request,
-    db: Session = Depends(get_db)
-):
-    """Validate guest cookie and return guest database ID."""
+def get_current_guest(request: Request):
+    """Validate guest cookie using a short-lived DB session and return guest ID."""
 
     token = request.cookies.get(COOKIE_NAME)
 
@@ -94,35 +91,36 @@ def get_current_guest(
             detail="Guest session required."
         )
 
-    session = find_active_session(db, token)
+    with db_session_scope(request) as db:
+        session = find_active_session(db, token)
 
-    if not session:
-        raise HTTPException(
-            status_code=401,
-            detail="Guest session is invalid or expired."
-        )
+        if not session:
+            raise HTTPException(
+                status_code=401,
+                detail="Guest session is invalid or expired."
+            )
 
-    try:
-        db.execute(
-            text("""
-                UPDATE guest_sessions
-                SET last_seen_at = :now
-                WHERE id = :session_id
-            """),
-            {
-                "now": get_utc_now(),
-                "session_id": session["id"]
-            }
-        )
+        try:
+            db.execute(
+                text("""
+                    UPDATE guest_sessions
+                    SET last_seen_at = :now
+                    WHERE id = :session_id
+                """),
+                {
+                    "now": get_utc_now(),
+                    "session_id": session["id"]
+                }
+            )
 
-        db.commit()
+            db.commit()
 
-    except SQLAlchemyError:
-        db.rollback()
+        except SQLAlchemyError:
+            db.rollback()
 
-        raise HTTPException(
-            status_code=503,
-            detail="Unable to validate guest session."
-        )
+            raise HTTPException(
+                status_code=503,
+                detail="Unable to validate guest session."
+            )
 
-    return session["id"]
+        return session["id"]
