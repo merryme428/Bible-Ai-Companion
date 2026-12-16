@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sheep\'s</string>
+    <string name="title_activity_main">Sheep\'s</string>
+    <string name="package_name">com.sheeps.biblecompanion</string>
+    <string name="custom_url_scheme">com.sheeps.biblecompanion</string>
+</resources>

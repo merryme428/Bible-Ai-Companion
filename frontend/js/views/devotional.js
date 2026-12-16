@@ -6,6 +6,7 @@
  * called by this module.
  */
 
+import { getConnectivity, subscribeConnectivity } from "../connectivity.js";
 import { clearDevotionalCache, getTodayDevotional } from "../data.js";
 import { escapeHtml } from "../ui.js";
 
@@ -125,22 +126,81 @@ export function renderCompactAttribution(rawAttribution) {
     `;
 }
 
-export function renderDevotionalUnavailableCard({ compact = false } = {}) {
+export function renderDevotionalCacheNote(cacheMeta, devotional, { compact = false } = {}) {
+    if (!cacheMeta?.fromCache) {
+        return "";
+    }
+
+    const formatted = formatDevotionalDate(devotional);
+    const isOffline = cacheMeta.reason === "offline" || getConnectivity().isOffline;
+
+    let copy = "";
+    if (cacheMeta.isStaleDate) {
+        copy = isOffline
+            ? `Showing your saved devotional from ${formatted}. Today's edition will load when you're back online.`
+            : `Showing your saved devotional from ${formatted}. Updating when the service responds.`;
+    } else if (isOffline) {
+        copy = "Saved on this device for offline reading.";
+    } else {
+        copy = "Showing saved devotional while reconnecting.";
+    }
+
     return `
-        <div class="devotional-fallback-card${compact ? " is-compact" : ""}">
+        <div class="offline-inline-note${compact ? " is-compact" : ""}" role="status">
+            <span class="offline-inline-dot" aria-hidden="true"></span>
+            <p>${escapeHtml(copy)}</p>
+        </div>
+    `;
+}
+
+export function renderDevotionalUnavailableCard({ compact = false } = {}) {
+    const connectivity = getConnectivity();
+    const isOffline = connectivity.isOffline;
+
+    if (compact) {
+        const message = isOffline
+            ? "Available once you're back online. Previously opened devotionals stay saved here."
+            : "Today's devotional is temporarily unreachable and will refresh automatically.";
+
+        return `
+            <div class="devotional-offline-strip" role="status">
+                <div class="devotional-offline-copy">
+                    <span class="devotional-offline-symbol" aria-hidden="true">✦</span>
+                    <div class="devotional-offline-text">
+                        <span class="eyebrow">DAILY DEVOTIONAL</span>
+                        <p>${escapeHtml(message)}</p>
+                    </div>
+                </div>
+                ${
+                    isOffline
+                        ? '<span class="offline-subtle-tag">Offline</span>'
+                        : '<button type="button" class="button button-ghost button-small" data-devotional-retry>Retry</button>'
+                }
+            </div>
+        `;
+    }
+
+    const title = isOffline
+        ? "Today's devotional isn't saved offline yet"
+        : "Today's devotional is temporarily unreachable";
+
+    const description = isOffline
+        ? "Connect to the internet to load today's devotional. Once opened, it will remain available offline on this device."
+        : "Sheep's couldn't reach the daily devotional right now. It will retry automatically once the service responds.";
+
+    return `
+        <div class="devotional-fallback-card">
             <div class="devotional-fallback-copy">
                 <span class="eyebrow">DAILY DEVOTIONAL</span>
-                <h3>Today's devotional is temporarily unavailable</h3>
-                <p>
-                    We couldn't reach the daily devotional feed right now.
-                    Please try again in a moment, or read today's reflection directly on
-                    <a href="https://christhimself.com/" target="_blank" rel="noopener noreferrer">Christ Himself</a>.
-                </p>
+                <h3>${escapeHtml(title)}</h3>
+                <p>${escapeHtml(description)}</p>
             </div>
             <div class="devotional-fallback-actions">
-                <button type="button" class="button button-primary" data-devotional-retry>
-                    Try again
-                </button>
+                ${
+                    isOffline
+                        ? '<a class="button button-ghost" href="#/read/JHN/3">Open Bible Reader</a>'
+                        : '<button type="button" class="button button-primary" data-devotional-retry>Try again</button>'
+                }
             </div>
         </div>
     `;
@@ -205,6 +265,7 @@ function renderFullDevotionalContent(container, payload, activePeriod, ctx) {
     const devotional = payload.devotional;
     const attribution = payload.attribution;
     const meta = payload.meta || {};
+    const cacheMeta = payload._cacheMeta || null;
     const periods = devotional.periods || [];
     const entry = getPeriodEntry(devotional, activePeriod);
 
@@ -224,10 +285,12 @@ function renderFullDevotionalContent(container, payload, activePeriod, ctx) {
     const questions = Array.isArray(entry.questions) ? entry.questions : [];
     const scriptureCredit = attribution?.scripture_translation || DEFAULT_ATTRIBUTION.scripture_translation;
 
-    const fallbackNotice = meta.is_fallback && meta.fallback_notice
+    const cacheNotice = renderDevotionalCacheNote(cacheMeta, devotional);
+
+    const fallbackNotice = !cacheNotice && meta.is_fallback && meta.fallback_notice
         ? `
             <div class="devotional-notice" role="status">
-                <span class="devotional-notice-icon" aria-hidden="true">!</span>
+                <span class="devotional-notice-icon" aria-hidden="true">·</span>
                 <p>${escapeHtml(meta.fallback_notice)}</p>
             </div>
         `
@@ -328,7 +391,7 @@ function renderFullDevotionalContent(container, payload, activePeriod, ctx) {
             </div>
         </header>
 
-        ${fallbackNotice}
+        ${cacheNotice || fallbackNotice}
 
         <section class="devotional-card devotional-main-card">
             ${themeSection}
@@ -362,10 +425,40 @@ export default async function renderDevotional(root, ctx, route) {
     const container = document.getElementById("devotional-page");
     let payload = null;
     let activePeriod = requestedPeriod || "am";
+    let loading = false;
 
-    async function load({ force = false } = {}) {
-        if (force) {
-            clearDevotionalCache();
+    function renderUnavailableState() {
+        ctx.parkTextSizeControl?.();
+        if (!container) {
+            return;
+        }
+
+        container.innerHTML = `
+            <header class="devotional-page-head">
+                <div class="devotional-page-title">
+                    <a class="devotional-back-link" href="#/home">
+                        <span aria-hidden="true">←</span> Back to Home
+                    </a>
+                    <span class="eyebrow">DAILY DEVOTIONAL</span>
+                    <h1>Daily Devotional</h1>
+                </div>
+                <div class="devotional-page-controls">
+                    <div class="text-size-slot" data-text-size-slot></div>
+                </div>
+            </header>
+            ${renderDevotionalUnavailableCard()}
+        `;
+        ctx.mountTextSizeControl?.(container.querySelector("[data-text-size-slot]"));
+    }
+
+    async function load({ force = false, silent = false } = {}) {
+        if (loading) {
+            return;
+        }
+        loading = true;
+
+        if (force && !silent) {
+            clearDevotionalCache({ keepStored: true });
             ctx.parkTextSizeControl?.();
             if (container) {
                 container.innerHTML = `
@@ -380,31 +473,18 @@ export default async function renderDevotional(root, ctx, route) {
         try {
             payload = await getTodayDevotional({ force, signal: ctx.signal });
         } catch (error) {
+            loading = false;
             if (!ctx.isCurrent() || ctx.signal?.aborted) {
                 return;
             }
 
-            ctx.parkTextSizeControl?.();
-            if (container) {
-                container.innerHTML = `
-                    <header class="devotional-page-head">
-                        <div class="devotional-page-title">
-                            <a class="devotional-back-link" href="#/home">
-                                <span aria-hidden="true">←</span> Back to Home
-                            </a>
-                            <span class="eyebrow">DAILY DEVOTIONAL</span>
-                            <h1>Daily Devotional</h1>
-                        </div>
-                        <div class="devotional-page-controls">
-                            <div class="text-size-slot" data-text-size-slot></div>
-                        </div>
-                    </header>
-                    ${renderDevotionalUnavailableCard()}
-                `;
-                ctx.mountTextSizeControl?.(container.querySelector("[data-text-size-slot]"));
+            if (!payload) {
+                renderUnavailableState();
             }
             return;
         }
+
+        loading = false;
 
         if (!ctx.isCurrent()) {
             return;
@@ -440,10 +520,29 @@ export default async function renderDevotional(root, ctx, route) {
         }
     };
 
+    const unsubscribe = subscribeConnectivity((info) => {
+        if (!ctx.isCurrent()) {
+            return;
+        }
+
+        if (info.status === "online" && (!payload || payload._cacheMeta?.fromCache)) {
+            load({ force: true, silent: Boolean(payload) });
+            return;
+        }
+
+        // Refresh compact offline copy when transitioning between offline / reconnecting.
+        if (!payload) {
+            renderUnavailableState();
+        } else if (payload._cacheMeta?.fromCache) {
+            renderFullDevotionalContent(container, payload, activePeriod, ctx);
+        }
+    });
+
     root.addEventListener("click", handleClick);
     await load();
 
     return () => {
+        unsubscribe();
         root.removeEventListener("click", handleClick);
     };
 }

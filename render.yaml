@@ -22,7 +22,7 @@ services:
       # Update this if you attach a custom domain to the static site.
       # Using a static string here avoids a circular fromService loop with sheeps-companion.
       - key: ALLOWED_ORIGINS
-        value: https://sheeps-companion.onrender.com
+        value: https://sheeps-companion.onrender.com,https://localhost
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY

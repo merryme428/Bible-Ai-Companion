@@ -1,0 +1,28 @@
+{
+  "appId": "com.sheeps.biblecompanion",
+  "appName": "Sheep's",
+  "webDir": "dist",
+  "backgroundColor": "#F6F7F3",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 600,
+      "launchAutoHide": true,
+      "launchFadeOutDuration": 200,
+      "backgroundColor": "#F6F7F3",
+      "showSpinner": false,
+      "splashFullScreen": false,
+      "splashImmersive": false
+    },
+    "SystemBars": {
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover",
+      "style": "DEFAULT"
+    },
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { api } from "../api.js";
+import { canUseApi, isDeviceOffline, subscribeConnectivity } from "../connectivity.js";
 import {
     chapterVerses,
     clearDevotionalCache,
@@ -12,12 +13,14 @@ import {
     referenceLabel,
     translationLabel,
 } from "../data.js";
+import { readCachedLibrary, writeCachedLibrary } from "../storage.js";
 import { escapeHtml, formatRelative } from "../ui.js";
 import {
     formatDevotionalDate,
     getPeriodEntry,
     pickInitialPeriod,
     renderCompactAttribution,
+    renderDevotionalCacheNote,
     renderDevotionalUnavailableCard,
     renderPeriodTabs,
 } from "./devotional.js";
@@ -174,6 +177,9 @@ export default async function renderHome(root, ctx) {
 
     let devotionalPayload = null;
     let activeDevotionalPeriod = "am";
+    let devotionalRetrying = false;
+    let booksById = {};
+    let translationsById = {};
 
     function renderHomeDevotionalCard() {
         const container = document.getElementById("home-devotional");
@@ -189,6 +195,7 @@ export default async function renderHome(root, ctx) {
         const devotional = devotionalPayload.devotional;
         const attribution = devotionalPayload.attribution;
         const meta = devotionalPayload.meta || {};
+        const cacheMeta = devotionalPayload._cacheMeta || null;
         const periods = devotional.periods || [];
         const entry = getPeriodEntry(devotional, activeDevotionalPeriod);
 
@@ -217,10 +224,12 @@ export default async function renderHome(root, ctx) {
             );
         }
 
-        const noticeMarkup = meta.is_fallback && meta.fallback_notice
+        const cacheNoteMarkup = renderDevotionalCacheNote(cacheMeta, devotional, { compact: true });
+
+        const noticeMarkup = !cacheNoteMarkup && meta.is_fallback && meta.fallback_notice
             ? `
                 <div class="devotional-notice is-compact" role="status">
-                    <span class="devotional-notice-icon" aria-hidden="true">!</span>
+                    <span class="devotional-notice-icon" aria-hidden="true">·</span>
                     <p>${escapeHtml(meta.fallback_notice)}</p>
                 </div>
             `
@@ -243,7 +252,7 @@ export default async function renderHome(root, ctx) {
                     </div>
                 </div>
 
-                ${noticeMarkup}
+                ${cacheNoteMarkup || noticeMarkup}
 
                 ${themeRef || themeText ? `
                     <div class="devotional-home-verse">
@@ -276,11 +285,90 @@ export default async function renderHome(root, ctx) {
         `;
     }
 
-    async function retryDevotionalLoad() {
-        const container = document.getElementById("home-devotional");
-        clearDevotionalCache();
+    function renderContinueCard(entry) {
+        const container = document.getElementById("home-continue");
+        if (!container || !entry) {
+            return;
+        }
 
-        if (container) {
+        const reference = referenceLabel(
+            booksById,
+            entry.book_id,
+            entry.chapter_number,
+            entry.last_verse_number,
+        );
+        const entryTranslation = entry.translation_code || DEFAULT_TRANSLATION;
+        const entryMeta = translationsById[entryTranslation];
+        const entryLabel = entryMeta
+            ? translationLabel(entryMeta)
+            : (entryTranslation === DEFAULT_TRANSLATION ? "KJV" : entryTranslation);
+
+        container.hidden = false;
+        container.innerHTML = `
+            <div class="continue-card">
+                <div class="continue-symbol" aria-hidden="true">◷</div>
+                <div class="continue-copy">
+                    <span class="eyebrow">CONTINUE READING</span>
+                    <h2>${escapeHtml(reference)}</h2>
+                    <p>Picked up ${escapeHtml(formatRelative(entry.last_read_at))}. ${escapeHtml(entryLabel)}.</p>
+                </div>
+                <a class="button button-primary" href="#/read/${encodeURIComponent(entry.book_id)}/${Number(entry.chapter_number)}?translation=${encodeURIComponent(entryTranslation)}">
+                    Continue <span aria-hidden="true">→</span>
+                </a>
+            </div>
+        `;
+    }
+
+    function renderFeaturedVerse(chapterData, selectedTranslation) {
+        const verse = findVerse(chapterData, 16);
+        const container = document.getElementById("home-verse");
+
+        if (!verse || !container) {
+            return;
+        }
+
+        const selectedMeta = translationsById[selectedTranslation];
+        const selectedLabel = selectedMeta
+            ? translationLabel(selectedMeta)
+            : (selectedTranslation === DEFAULT_TRANSLATION ? "KJV" : selectedTranslation);
+
+        const verses = chapterVerses(chapterData);
+        const total = verses.length;
+
+        container.innerHTML = `
+            <div class="reflection-icon">✦</div>
+
+            <div class="reflection-content">
+                <span class="eyebrow">VERSE TO EXPLORE · ${escapeHtml(selectedLabel)}</span>
+                <h2>John 3:16</h2>
+                <p class="reflection-text">“${escapeHtml(verse.text)}”</p>
+
+                <div class="reflection-actions">
+                    <a class="button button-primary" href="#/read/JHN/3?translation=${encodeURIComponent(selectedTranslation)}">
+                        Read chapter (${total} verses)
+                    </a>
+                    <a class="button button-ghost" href="#/ai?draft=${encodeURIComponent(
+                        `Help me understand John 3:16: “${verse.text}”`,
+                    )}">
+                        Ask AI <span aria-hidden="true">✧</span>
+                    </a>
+                </div>
+            </div>
+
+            <span class="reflection-decoration">✧</span>
+        `;
+    }
+
+    async function retryDevotionalLoad({ silent = false } = {}) {
+        if (devotionalRetrying) {
+            return;
+        }
+        devotionalRetrying = true;
+
+        const container = document.getElementById("home-devotional");
+        clearDevotionalCache({ keepStored: true });
+
+        if (!silent && container) {
             container.innerHTML = `
                 <div class="devotional-home-card devotional-home-loading" role="status" aria-live="polite">
                     <span class="spinner" aria-hidden="true"></span>
@@ -290,18 +378,49 @@ export default async function renderHome(root, ctx) {
         }
 
         try {
-            devotionalPayload = await getTodayDevotional({ force: true, signal: ctx.signal });
+            const nextPayload = await getTodayDevotional({ force: true, signal: ctx.signal });
             if (!ctx.isCurrent()) {
                 return;
             }
+            devotionalPayload = nextPayload;
             activeDevotionalPeriod = pickInitialPeriod(devotionalPayload.devotional);
             renderHomeDevotionalCard();
         } catch (error) {
             if (!ctx.isCurrent() || ctx.signal?.aborted) {
                 return;
             }
-            devotionalPayload = null;
-            renderHomeDevotionalCard();
+            if (!devotionalPayload) {
+                renderHomeDevotionalCard();
+            }
+        } finally {
+            devotionalRetrying = false;
+        }
+    }
+
+    async function loadContinueHistory() {
+        const cached = readCachedLibrary("reading_history");
+        if (cached?.items?.length) {
+            renderContinueCard(cached.items[0]);
+        }
+
+        if (!canUseApi()) {
+            return;
+        }
+
+        try {
+            const data = await api.get("/api/reading-history/?limit=1", { signal: ctx.signal });
+            if (!ctx.isCurrent()) {
+                return;
+            }
+
+            if (data?.reading_history?.length) {
+                if (!cached?.items?.length) {
+                    writeCachedLibrary("reading_history", data.reading_history, data.total);
+                }
+                renderContinueCard(data.reading_history[0]);
+            }
+        } catch (error) {
+            /* Cached reading history (if any) already displayed. */
         }
     }
 
@@ -325,27 +444,65 @@ export default async function renderHome(root, ctx) {
     root.addEventListener("click", handleHomeClick);
 
     const selectedTranslation = getSelectedTranslation();
-    const historyPromise = ctx.sessionReady
-        ? api.get("/api/reading-history/?limit=1")
-        : Promise.resolve(null);
+
+    const unsubscribe = subscribeConnectivity((info) => {
+        if (!ctx.isCurrent()) {
+            return;
+        }
+
+        if (info.status === "online") {
+            // Automatically retry devotional when connectivity returns.
+            if (!devotionalPayload || devotionalPayload._cacheMeta?.fromCache) {
+                retryDevotionalLoad({ silent: Boolean(devotionalPayload) });
+            }
+
+            if (info.canUseApi) {
+                loadContinueHistory();
+            }
+
+            // Hydrate featured verse if it wasn't cached earlier.
+            if (!document.querySelector("#home-verse .reflection-text")) {
+                getChapter("JHN", 3, selectedTranslation, { signal: ctx.signal })
+                    .then((chapterData) => {
+                        if (ctx.isCurrent()) {
+                            renderFeaturedVerse(chapterData, selectedTranslation);
+                        }
+                    })
+                    .catch(() => {});
+            }
+            return;
+        }
+
+        // Update offline / reconnecting wording without disrupting layout.
+        if (!devotionalPayload || devotionalPayload._cacheMeta?.fromCache) {
+            renderHomeDevotionalCard();
+        }
+    });
 
     const [
         booksResult,
-        historyResult,
         chapterResult,
         translationsResult,
         devotionalResult,
     ] = await Promise.allSettled([
         getBooks(selectedTranslation),
-        historyPromise,
-        getChapter("JHN", 3, selectedTranslation),
+        getChapter("JHN", 3, selectedTranslation, { signal: ctx.signal }),
         getTranslations(),
         getTodayDevotional({ signal: ctx.signal }),
     ]);
 
     if (!ctx.isCurrent()) {
+        unsubscribe();
         root.removeEventListener("click", handleHomeClick);
         return;
+    }
+
+    if (booksResult.status === "fulfilled") {
+        booksById = booksResult.value.byId || {};
+    }
+
+    if (translationsResult.status === "fulfilled") {
+        translationsById = translationsResult.value.byId || {};
     }
 
     if (devotionalResult.status === "fulfilled" && devotionalResult.value?.devotional) {
@@ -356,83 +513,20 @@ export default async function renderHome(root, ctx) {
     }
     renderHomeDevotionalCard();
 
-    const books = booksResult.status === "fulfilled" ? booksResult.value : { books: [], byId: {} };
-    const translationsData = translationsResult.status === "fulfilled"
-        ? translationsResult.value
-        : { byId: {} };
-    const selectedMeta = translationsData.byId[selectedTranslation];
-    const selectedLabel = selectedMeta
-        ? translationLabel(selectedMeta)
-        : (selectedTranslation === DEFAULT_TRANSLATION ? "KJV" : selectedTranslation);
-
-    if (historyResult.status === "fulfilled" && historyResult.value?.reading_history?.length) {
-        const entry = historyResult.value.reading_history[0];
-        const reference = referenceLabel(
-            books.byId,
-            entry.book_id,
-            entry.chapter_number,
-            entry.last_verse_number,
-        );
-        const entryTranslation = entry.translation_code || DEFAULT_TRANSLATION;
-        const entryMeta = translationsData.byId[entryTranslation];
-        const entryLabel = entryMeta
-            ? translationLabel(entryMeta)
-            : (entryTranslation === DEFAULT_TRANSLATION ? "KJV" : entryTranslation);
-
-        const container = document.getElementById("home-continue");
-
-        if (container) {
-            container.hidden = false;
-            container.innerHTML = `
-                <div class="continue-card">
-                    <div class="continue-symbol" aria-hidden="true">◷</div>
-                    <div class="continue-copy">
-                        <span class="eyebrow">CONTINUE READING</span>
-                        <h2>${escapeHtml(reference)}</h2>
-                        <p>Picked up ${escapeHtml(formatRelative(entry.last_read_at))}. ${escapeHtml(entryLabel)}.</p>
-                    </div>
-                    <a class="button button-primary" href="#/read/${encodeURIComponent(entry.book_id)}/${Number(entry.chapter_number)}?translation=${encodeURIComponent(entryTranslation)}">
-                        Continue <span aria-hidden="true">→</span>
-                    </a>
-                </div>
-            `;
-        }
+    if (chapterResult.status === "fulfilled") {
+        renderFeaturedVerse(chapterResult.value, selectedTranslation);
     }
 
-    if (chapterResult.status === "fulfilled") {
-        const verse = findVerse(chapterResult.value, 16);
-        const container = document.getElementById("home-verse");
+    // Load reading history from cache immediately, and from API when connected.
+    loadContinueHistory();
 
-        if (verse && container) {
-            const verses = chapterVerses(chapterResult.value);
-            const total = verses.length;
-
-            container.innerHTML = `
-                <div class="reflection-icon">✦</div>
-
-                <div class="reflection-content">
-                    <span class="eyebrow">VERSE TO EXPLORE · ${escapeHtml(selectedLabel)}</span>
-                    <h2>John 3:16</h2>
-                    <p class="reflection-text">“${escapeHtml(verse.text)}”</p>
-
-                    <div class="reflection-actions">
-                        <a class="button button-primary" href="#/read/JHN/3?translation=${encodeURIComponent(selectedTranslation)}">
-                            Read chapter (${total} verses)
-                        </a>
-                        <a class="button button-ghost" href="#/ai?draft=${encodeURIComponent(
-                            `Help me understand John 3:16: “${verse.text}”`,
-                        )}">
-                            Ask AI <span aria-hidden="true">✧</span>
-                        </a>
-                    </div>
-                </div>
-
-                <span class="reflection-decoration">✧</span>
-            `;
-        }
+    // Never leave the devotional spinner hanging if offline.
+    if (isDeviceOffline() && !devotionalPayload) {
+        renderHomeDevotionalCard();
     }
 
     return () => {
+        unsubscribe();
         root.removeEventListener("click", handleHomeClick);
     };
 }

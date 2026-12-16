@@ -1,0 +1,29 @@
+{
+  "name": "sheeps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sheep's - AI Bible Study Companion (website + Capacitor Android app)",
+  "scripts": {
+    "build:web": "python scripts/build_static.py",
+    "build:native-shell": "esbuild frontend/js/native-shell.js --bundle --format=esm --outfile=dist/js/native-shell.bundle.js --log-level=warning",
+    "build:assets": "npm run build:web && npm run build:native-shell",
+    "sync:android": "npm run build:assets && cap sync android",
+    "android:assets": "capacitor-assets generate --android --iconBackgroundColor '#F7F0EA' --iconBackgroundColorDark '#F7F0EA' --splashBackgroundColor '#F7F0EA' --splashBackgroundColorDark '#F7F0EA' --logoSplashScale 0.32",
+    "build:debug": "npm run sync:android && cd android && gradlew.bat assembleDebug",
+    "install:debug": "adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
+    "build:release": "npm run sync:android && cd android && gradlew.bat assembleRelease",
+    "build:aab": "npm run sync:android && cd android && gradlew.bat bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/app": "9.0.2",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/keyboard": "9.0.0",
+    "@capacitor/splash-screen": "9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "4.0.0",
+    "@capacitor/cli": "9.2.0",
+    "esbuild": "^0.28.2"
+  }
+}

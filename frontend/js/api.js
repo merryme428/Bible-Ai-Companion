@@ -3,7 +3,22 @@
  *
  * All requests send the HttpOnly guest-session cookie. When a session has
  * expired the request is retried once after a fresh guest session is created.
+ *
+ * Integrates with connectivity.js to avoid wasted requests while offline and
+ * to classify device offline, timeout, CORS, network, server, and client errors
+ * accurately.
  */
+
+import {
+    isDeviceOffline,
+    reportApiFailure,
+    reportApiSuccess,
+} from "./connectivity.js";
+import {
+    clearPendingPreferences,
+    readPendingPreferences,
+    writePendingPreferences,
+} from "./storage.js";
 
 const PRODUCTION_API_BASE = "https://bible-ai-companion.onrender.com";
 
@@ -32,12 +47,91 @@ function resolveApiBase() {
 export const API_BASE = resolveApiBase();
 
 const REQUEST_TIMEOUT_MS = 60_000;
+const CONNECT_TIMEOUT_MS = 10_000;
+const CORS_PROBE_TIMEOUT_MS = 4_000;
+
+function isNativeCapacitor() {
+    return Boolean(typeof window !== "undefined" && window.Capacitor?.isNativePlatform?.());
+}
+
+function isCrossOriginApi() {
+    if (!API_BASE || typeof window === "undefined") {
+        return false;
+    }
+
+    try {
+        return new URL(API_BASE, window.location.href).origin !== window.location.origin;
+    } catch (error) {
+        return false;
+    }
+}
+
+/*
+ * Fetch with a hard timeout that also works when the native HTTP layer ignores
+ * AbortSignal (Capacitor's patched fetch on Android). Caller cancellation is
+ * forwarded to the underlying fetch when possible.
+ */
+function fetchWithTimeout(url, options = {}) {
+    const { signal, timeoutMs = REQUEST_TIMEOUT_MS, ...init } = options;
+    const controller = new AbortController();
+    let settled = false;
+    let timer = null;
+
+    return new Promise((resolve, reject) => {
+        const cleanup = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", handleCallerAbort);
+        };
+
+        const finish = (callback, value) => {
+            if (settled) {
+                return;
+            }
+
+            settled = true;
+            cleanup();
+            callback(value);
+        };
+
+        const abortWith = (message, { isTimeout = false } = {}) => {
+            controller.abort();
+            finish(
+                reject,
+                Object.assign(new Error(message), {
+                    name: "AbortError",
+                    isTimeout,
+                }),
+            );
+        };
+
+        function handleCallerAbort() {
+            abortWith("Request cancelled.");
+        }
+
+        if (signal?.aborted) {
+            abortWith("Request cancelled.");
+            return;
+        }
+
+        signal?.addEventListener("abort", handleCallerAbort, { once: true });
+        timer = setTimeout(
+            () => abortWith("Request timed out.", { isTimeout: true }),
+            timeoutMs,
+        );
+
+        fetch(url, { ...init, signal: controller.signal }).then(
+            (response) => finish(resolve, response),
+            (error) => finish(reject, error),
+        );
+    });
+}
 
 export class ApiError extends Error {
     constructor(
         message,
         {
             status = 0,
+            kind = "network",
             retryAfter = 0,
             code = "",
             retryable = false,
@@ -48,12 +142,92 @@ export class ApiError extends Error {
         super(message);
         this.name = "ApiError";
         this.status = status;
+        this.kind = kind;
         this.retryAfter = retryAfter;
         this.code = code;
         this.retryable = retryable;
         this.userMessageId = userMessageId;
         this.conversationId = conversationId;
     }
+}
+
+function classifyHttpStatus(status) {
+    if (status === 401) {
+        return "auth";
+    }
+    if (status === 429) {
+        return "rate_limit";
+    }
+    if (status >= 500) {
+        return "server";
+    }
+    return "client";
+}
+
+/*
+ * In web browsers, a CORS-blocked cross-origin fetch throws the same TypeError
+ * as a dropped connection. A lightweight no-cors probe to /api/health succeeds
+ * with an opaque response if the server is reachable, proving the failure was
+ * CORS rather than a network outage.
+ */
+async function probeForCorsBlock() {
+    if (isNativeCapacitor() || !isCrossOriginApi() || isDeviceOffline()) {
+        return false;
+    }
+
+    try {
+        const probe = await fetchWithTimeout(`${API_BASE}/api/health`, {
+            method: "GET",
+            mode: "no-cors",
+            cache: "no-store",
+            timeoutMs: CORS_PROBE_TIMEOUT_MS,
+        });
+        return probe?.type === "opaque" || Boolean(probe?.ok);
+    } catch (error) {
+        return false;
+    }
+}
+
+async function classifyFetchException(error, { signal, checkCors = true } = {}) {
+    if (signal?.aborted || (error?.name === "AbortError" && !error?.isTimeout)) {
+        return new ApiError("Request cancelled.", {
+            status: 0,
+            kind: "aborted",
+        });
+    }
+
+    const rawMessage = String(error?.message || "").toLowerCase();
+
+    if (
+        error?.isTimeout
+        || error?.name === "TimeoutError"
+        || rawMessage.includes("timeout")
+        || rawMessage.includes("timed out")
+    ) {
+        return new ApiError(
+            "The server took too long to respond. Please try again.",
+            { status: 0, kind: "timeout", retryable: true },
+        );
+    }
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return new ApiError(
+            "You're currently offline. Connect to the internet and try again.",
+            { status: 0, kind: "offline", retryable: true },
+        );
+    }
+
+    if (checkCors && await probeForCorsBlock()) {
+        return new ApiError(
+            "Unable to complete the request due to a server access policy (CORS).",
+            { status: 0, kind: "cors", retryable: false },
+        );
+    }
+
+    return new ApiError(
+        "Sheep's server is temporarily unreachable. Please try again in a moment.",
+        { status: 0, kind: "network", retryable: true },
+    );
 }
 
 async function readError(response) {
@@ -95,7 +269,7 @@ async function readError(response) {
         } else if (response.status === 429) {
             message = "Too many requests. Please wait a moment and try again.";
         } else if (response.status === 503) {
-            message = "The AI service is temporarily unavailable. Please try again in a moment.";
+            message = "The service is temporarily unavailable. Please try again in a moment.";
         } else if (response.status >= 500) {
             message = "The server had a problem. Please try again.";
         } else {
@@ -114,49 +288,93 @@ async function readError(response) {
 
 let sessionPromise = null;
 
-export async function ensureSession({ force = false } = {}) {
+export async function probeHealth({ signal, timeoutMs = CONNECT_TIMEOUT_MS } = {}) {
+    if (isDeviceOffline()) {
+        const offlineError = new ApiError(
+            "You're currently offline.",
+            { status: 0, kind: "offline", retryable: true },
+        );
+        reportApiFailure(offlineError, { critical: true });
+        throw offlineError;
+    }
+
+    let response;
+
+    try {
+        response = await fetchWithTimeout(`${API_BASE}/api/health`, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal,
+            timeoutMs,
+        });
+    } catch (error) {
+        const apiError = await classifyFetchException(error, { signal });
+        reportApiFailure(apiError, { critical: true });
+        throw apiError;
+    }
+
+    if (!response.ok) {
+        const parsed = await readError(response);
+        const apiError = new ApiError(parsed.message, {
+            status: response.status,
+            kind: classifyHttpStatus(response.status),
+            ...parsed,
+        });
+        if (response.status >= 500) {
+            reportApiFailure(apiError, { critical: true });
+        }
+        throw apiError;
+    }
+
+    reportApiSuccess();
+    return response.json();
+}
+
+export async function ensureSession({ force = false, timeoutMs = CONNECT_TIMEOUT_MS } = {}) {
+    if (isDeviceOffline()) {
+        sessionPromise = null;
+        const offlineError = new ApiError(
+            "You're currently offline. Connect to the internet to sync your library.",
+            { status: 0, kind: "offline", retryable: true },
+        );
+        reportApiFailure(offlineError, { critical: true });
+        throw offlineError;
+    }
+
     if (force) {
         sessionPromise = null;
     }
 
     if (!sessionPromise) {
         sessionPromise = (async () => {
-            const timeout = new AbortController();
-            const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
-
             let response;
 
             try {
-                response = await fetch(`${API_BASE}/api/guest/session`, {
+                response = await fetchWithTimeout(`${API_BASE}/api/guest/session`, {
                     method: "POST",
                     credentials: "include",
                     headers: { Accept: "application/json" },
-                    signal: timeout.signal,
+                    timeoutMs,
                 });
             } catch (error) {
-                if (error.name === "AbortError") {
-                    throw new ApiError(
-                        "The server took too long to respond. Please try again.",
-                        { status: 0 },
-                    );
-                }
-
-                throw new ApiError(
-                    "Unable to reach the server. Check that the backend is running.",
-                    { status: 0 },
-                );
-            } finally {
-                clearTimeout(timer);
+                const apiError = await classifyFetchException(error);
+                reportApiFailure(apiError, { critical: true });
+                throw apiError;
             }
 
             if (!response.ok) {
                 const parsed = await readError(response);
-                throw new ApiError(parsed.message, {
+                const apiError = new ApiError(parsed.message, {
                     status: response.status,
+                    kind: classifyHttpStatus(response.status),
                     ...parsed,
                 });
+                reportApiFailure(apiError, { critical: true });
+                throw apiError;
             }
 
+            reportApiSuccess();
             return response.json();
         })().catch((error) => {
             sessionPromise = null;
@@ -167,66 +385,74 @@ export async function ensureSession({ force = false } = {}) {
     return sessionPromise;
 }
 
-async function request(path, { method = "GET", body, signal } = {}, retried = false) {
+async function request(
+    path,
+    { method = "GET", body, signal, timeoutMs = REQUEST_TIMEOUT_MS } = {},
+    retried = false,
+) {
+    // Avoid firing network requests while the device itself is offline.
+    if (isDeviceOffline()) {
+        const offlineError = new ApiError(
+            "You're currently offline. Connect to the internet and try again.",
+            { status: 0, kind: "offline", retryable: true },
+        );
+        reportApiFailure(offlineError);
+        throw offlineError;
+    }
+
     const headers = { Accept: "application/json" };
 
     if (body !== undefined) {
         headers["Content-Type"] = "application/json";
     }
 
-    const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
-
-    if (signal) {
-        if (signal.aborted) {
-            timeout.abort();
-        } else {
-            signal.addEventListener("abort", () => timeout.abort(), { once: true });
-        }
-    }
-
     let response;
 
     try {
-        response = await fetch(`${API_BASE}${path}`, {
+        response = await fetchWithTimeout(`${API_BASE}${path}`, {
             method,
             headers,
             credentials: "include",
             body: body === undefined ? undefined : JSON.stringify(body),
-            signal: timeout.signal,
+            signal,
+            timeoutMs,
         });
     } catch (error) {
-        if (error.name === "AbortError") {
-            const abortedByCaller = signal?.aborted;
-            throw new ApiError(
-                abortedByCaller
-                    ? "Request cancelled."
-                    : "The server took too long to respond. Please try again.",
-                { status: 0 },
-            );
+        const apiError = await classifyFetchException(error, { signal });
+        if (apiError.kind !== "aborted") {
+            reportApiFailure(apiError);
         }
-
-        throw new ApiError(
-            "Unable to reach the server. Check that the backend is running.",
-            { status: 0 },
-        );
-    } finally {
-        clearTimeout(timer);
+        throw apiError;
     }
 
     if (response.status === 401 && !retried) {
         await ensureSession({ force: true });
-        return request(path, { method, body, signal }, true);
+        return request(path, { method, body, signal, timeoutMs }, true);
     }
 
     if (!response.ok) {
         const parsed = await readError(response);
-        throw new ApiError(parsed.message, {
+        const kind = classifyHttpStatus(response.status);
+        const apiError = new ApiError(parsed.message, {
             status: response.status,
+            kind,
             retryAfter: Number.parseInt(response.headers.get("Retry-After") || "0", 10) || 0,
             ...parsed,
         });
+
+        // Client responses (400/404/422/429) confirm the backend IS reachable.
+        if (response.status < 500 && response.status !== 401) {
+            reportApiSuccess();
+        } else if (response.status === 401) {
+            reportApiFailure(apiError, { critical: path.startsWith("/api/guest/") });
+        } else if (response.status === 502 || response.status === 504) {
+            reportApiFailure(apiError, { critical: true });
+        }
+
+        throw apiError;
     }
+
+    reportApiSuccess();
 
     if (response.status === 204) {
         return null;
@@ -238,6 +464,7 @@ async function request(path, { method = "GET", body, signal } = {}, retried = fa
 
 export const api = {
     ensureSession,
+    probeHealth,
 
     get(path, options = {}) {
         return request(path, { ...options, method: "GET" });
@@ -311,7 +538,9 @@ export function getPreferences() {
 }
 
 export async function loadPreferences() {
-    const data = await api.get("/api/guest/preferences/");
+    const data = await api.get("/api/guest/preferences/", {
+        timeoutMs: CONNECT_TIMEOUT_MS,
+    });
     preferences = data.preferences;
     applyPreferences(preferences);
     return preferences;
@@ -325,8 +554,16 @@ let flushingPreferences = false;
  * Serialize writes: fast theme/size toggles used to fire overlapping PATCHes,
  * which could interleave and briefly restore older values. Each chunk of
  * pending changes is merged and sent once, in order.
+ *
+ * When offline, changes are queued locally and flushed once connectivity
+ * returns instead of failing noisily.
  */
 export function savePreferences(patch) {
+    if (isDeviceOffline()) {
+        writePendingPreferences(patch);
+        return Promise.resolve(preferences);
+    }
+
     Object.assign(pendingPreferences, patch);
 
     preferenceChain = preferenceChain
@@ -345,13 +582,22 @@ export function savePreferences(patch) {
                     const body = pendingPreferences;
                     pendingPreferences = {};
 
-                    const data = await api.patch("/api/guest/preferences/", body);
-                    preferences = data.preferences;
+                    try {
+                        const data = await api.patch("/api/guest/preferences/", body);
+                        preferences = data.preferences;
+                        clearPendingPreferences();
 
-                    // Only repaint once no newer local change is queued,
-                    // so a slower response cannot undo a newer toggle.
-                    if (!Object.keys(pendingPreferences).length) {
-                        applyPreferences(preferences);
+                        // Only repaint once no newer local change is queued,
+                        // so a slower response cannot undo a newer toggle.
+                        if (!Object.keys(pendingPreferences).length) {
+                            applyPreferences(preferences);
+                        }
+                    } catch (error) {
+                        if (["offline", "network", "timeout"].includes(error?.kind)) {
+                            writePendingPreferences(body);
+                            return preferences;
+                        }
+                        throw error;
                     }
                 }
 
@@ -362,4 +608,19 @@ export function savePreferences(patch) {
         });
 
     return preferenceChain;
+}
+
+export async function flushPendingPreferences() {
+    const queued = readPendingPreferences();
+    if (!queued || !Object.keys(queued).length || isDeviceOffline()) {
+        return preferences;
+    }
+
+    try {
+        const result = await savePreferences(queued);
+        clearPendingPreferences();
+        return result;
+    } catch (error) {
+        return preferences;
+    }
 }

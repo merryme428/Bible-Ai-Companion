@@ -33,3 +33,14 @@ Thumbs.db
 # Build output
 dist/
 build/
+
+# Node / Capacitor
+node_modules/
+
+# Android signing (never commit keys or passwords)
+*.jks
+*.keystore
+keystore.properties
+android/local.properties
+android/app/release/
+android/app/debug/

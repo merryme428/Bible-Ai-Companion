@@ -1,14 +1,41 @@
-/* Bible metadata + chapter loading with a small in-memory cache. */
+/*
+ * Bible metadata, chapter loading, and daily devotional retrieval with
+ * persistent localStorage caching so previously visited content remains
+ * readable offline across reloads and app restarts.
+ */
 
-import { api, getPreferences } from "./api.js";
+import { api, ApiError, getPreferences } from "./api.js";
+import { isDeviceOffline } from "./connectivity.js";
+import {
+    clearStoredDevotional,
+    getCachedBooksForTranslation,
+    getCachedChaptersForBook,
+    getCachedTranslationStats,
+    isChapterCached,
+    listCachedChapters,
+    readCachedBooks,
+    readCachedChapter,
+    readCachedDevotional,
+    readCachedTranslations,
+    writeCachedBooks,
+    writeCachedChapter,
+    writeCachedDevotional,
+    writeCachedTranslations,
+} from "./storage.js";
 import { escapeHtml } from "./ui.js";
 
 export const DEFAULT_TRANSLATION = "eng_kjv";
 
-const TRANSLATIONS_STORAGE_KEY = "sheeps.translations.v1";
+export {
+    getCachedBooksForTranslation,
+    getCachedChaptersForBook,
+    getCachedTranslationStats,
+    isChapterCached,
+    listCachedChapters,
+};
+
 const TRANSLATION_SELECTION_KEY = "sheeps.translation.v1";
-const BOOKS_STORAGE_PREFIX = "sheeps.books.v2.";
-const DEVOTIONAL_STORAGE_KEY = "sheeps.devotional.v1";
+const METADATA_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
 const CHAPTER_TTL_MS = 10 * 60 * 1000;
 const DEVOTIONAL_CLIENT_TTL_MS = 5 * 60 * 1000;
 
@@ -60,37 +87,53 @@ function shapeTranslations(data) {
     };
 }
 
-export function getTranslations() {
+export function getTranslations({ force = false } = {}) {
+    if (force) {
+        translationsPromise = null;
+    }
+
     if (!translationsPromise) {
         translationsPromise = (async () => {
-            try {
-                const cached = JSON.parse(
-                    sessionStorage.getItem(TRANSLATIONS_STORAGE_KEY) || "null",
-                );
+            const stored = !force ? readCachedTranslations() : null;
 
-                if (cached?.translations?.length) {
-                    return shapeTranslations(cached);
+            if (stored?.translations?.length) {
+                const payload = shapeTranslations(stored);
+
+                // Refresh stale translation list quietly in the background when online.
+                if (
+                    !isDeviceOffline()
+                    && Date.now() - (stored.at || 0) > METADATA_REFRESH_TTL_MS
+                ) {
+                    api.get("/api/bible/translations")
+                        .then((fresh) => {
+                            const shaped = shapeTranslations(fresh);
+                            writeCachedTranslations(shaped);
+                        })
+                        .catch(() => {});
                 }
-            } catch (error) {
-                /* Ignore an unreadable cache and fetch fresh data. */
+
+                return payload;
             }
 
-            const data = await api.get("/api/bible/translations");
-            const payload = shapeTranslations(data);
+            if (isDeviceOffline()) {
+                throw new ApiError(
+                    "Bible translations haven't been saved on this device yet.",
+                    { status: 0, kind: "offline", code: "NOT_CACHED_OFFLINE" },
+                );
+            }
 
             try {
-                sessionStorage.setItem(
-                    TRANSLATIONS_STORAGE_KEY,
-                    JSON.stringify({
-                        default: payload.defaultTranslation,
-                        translations: payload.translations,
-                    }),
-                );
+                const data = await api.get("/api/bible/translations");
+                const payload = shapeTranslations(data);
+                writeCachedTranslations(payload);
+                return payload;
             } catch (error) {
-                /* Storage is optional. */
+                const fallback = readCachedTranslations();
+                if (fallback?.translations?.length) {
+                    return shapeTranslations(fallback);
+                }
+                throw error;
             }
-
-            return payload;
         })().catch((error) => {
             translationsPromise = null;
             throw error;
@@ -144,41 +187,42 @@ function shapeBooks(data) {
     };
 }
 
-export function getBooks(translation = getSelectedTranslation()) {
+export function getBooks(translation = getSelectedTranslation(), { force = false } = {}) {
     const key = String(translation || DEFAULT_TRANSLATION);
+
+    if (force) {
+        booksPromises.delete(key);
+    }
 
     if (!booksPromises.has(key)) {
         const promise = (async () => {
-            try {
-                const cached = JSON.parse(
-                    sessionStorage.getItem(`${BOOKS_STORAGE_PREFIX}${key}`) || "null",
-                );
+            const stored = !force ? readCachedBooks(key) : null;
 
-                if (cached?.books?.length) {
-                    return shapeBooks(cached);
+            if (stored?.books?.length) {
+                return shapeBooks(stored);
+            }
+
+            if (isDeviceOffline()) {
+                throw new ApiError(
+                    "This translation's book list hasn't been saved offline yet.",
+                    { status: 0, kind: "offline", code: "NOT_CACHED_OFFLINE" },
+                );
+            }
+
+            try {
+                const data = await api.get(
+                    `/api/bible/books?translation=${encodeURIComponent(key)}`,
+                );
+                const payload = shapeBooks(data);
+                writeCachedBooks(key, payload);
+                return payload;
+            } catch (error) {
+                const fallback = readCachedBooks(key);
+                if (fallback?.books?.length) {
+                    return shapeBooks(fallback);
                 }
-            } catch (error) {
-                /* Ignore an unreadable cache and fetch fresh data. */
+                throw error;
             }
-
-            const data = await api.get(
-                `/api/bible/books?translation=${encodeURIComponent(key)}`,
-            );
-            const payload = shapeBooks(data);
-
-            try {
-                sessionStorage.setItem(
-                    `${BOOKS_STORAGE_PREFIX}${key}`,
-                    JSON.stringify({
-                        translation: payload.translation,
-                        books: payload.books,
-                    }),
-                );
-            } catch (error) {
-                /* Storage is optional. */
-            }
-
-            return payload;
         })().catch((error) => {
             booksPromises.delete(key);
             throw error;
@@ -194,24 +238,87 @@ export async function getChapter(
     bookId,
     chapter,
     translation = getSelectedTranslation(),
-    { signal } = {},
+    { signal, cacheOnly = false, bookName = "" } = {},
 ) {
     const translationId = String(translation || DEFAULT_TRANSLATION);
-    const key = `${translationId}.${bookId}.${chapter}`;
-    const cached = chapterCache.get(key);
+    const normalizedBook = String(bookId).toUpperCase();
+    const chapterNum = Number(chapter);
+    const key = `${translationId}.${normalizedBook}.${chapterNum}`;
 
-    if (cached && Date.now() - cached.at < CHAPTER_TTL_MS) {
-        return cached.data;
+    const memCached = chapterCache.get(key);
+    if (memCached && Date.now() - memCached.at < CHAPTER_TTL_MS) {
+        return {
+            ...memCached.data,
+            _cacheMeta: {
+                fromCache: isDeviceOffline(),
+                cachedAt: memCached.at,
+            },
+        };
     }
 
-    const data = await api.get(
-        `/api/bible/${encodeURIComponent(bookId)}/${Number(chapter)}`
-        + `?translation=${encodeURIComponent(translationId)}`,
-        { signal },
-    );
+    const stored = readCachedChapter(normalizedBook, chapterNum, translationId);
 
-    chapterCache.set(key, { at: Date.now(), data });
-    return data;
+    if (stored?.data && Date.now() - (stored.at || 0) < CHAPTER_TTL_MS) {
+        chapterCache.set(key, { at: stored.at, data: stored.data });
+        return {
+            ...stored.data,
+            _cacheMeta: {
+                fromCache: true,
+                cachedAt: stored.at,
+            },
+        };
+    }
+
+    if (cacheOnly || isDeviceOffline()) {
+        if (stored?.data) {
+            chapterCache.set(key, { at: stored.at, data: stored.data });
+            return {
+                ...stored.data,
+                _cacheMeta: {
+                    fromCache: true,
+                    cachedAt: stored.at,
+                    offline: true,
+                },
+            };
+        }
+
+        throw new ApiError(
+            "This chapter hasn't been saved for offline reading yet.",
+            { status: 0, kind: "offline", code: "NOT_CACHED_OFFLINE" },
+        );
+    }
+
+    try {
+        const data = await api.get(
+            `/api/bible/${encodeURIComponent(normalizedBook)}/${chapterNum}`
+            + `?translation=${encodeURIComponent(translationId)}`,
+            { signal },
+        );
+
+        const now = Date.now();
+        chapterCache.set(key, { at: now, data });
+        writeCachedChapter(normalizedBook, chapterNum, translationId, data, bookName);
+        return {
+            ...data,
+            _cacheMeta: {
+                fromCache: false,
+                cachedAt: now,
+            },
+        };
+    } catch (error) {
+        if (error?.kind !== "aborted" && stored?.data) {
+            chapterCache.set(key, { at: stored.at, data: stored.data });
+            return {
+                ...stored.data,
+                _cacheMeta: {
+                    fromCache: true,
+                    cachedAt: stored.at,
+                    fallbackReason: error?.kind || "network",
+                },
+            };
+        }
+        throw error;
+    }
 }
 
 export function clearChapterCache() {
@@ -238,24 +345,52 @@ function isFreshDevotionalCache(entry) {
     return Date.now() - entry.at < DEVOTIONAL_CLIENT_TTL_MS;
 }
 
-export function getTodayDevotional({ force = false, signal } = {}) {
-    if (!force && isFreshDevotionalCache(devotionalCache)) {
-        return Promise.resolve(devotionalCache.data);
+export function getCachedDevotional() {
+    if (devotionalCache?.data?.devotional?.periods?.length) {
+        return devotionalCache;
     }
 
-    if (!force) {
-        try {
-            const stored = JSON.parse(
-                sessionStorage.getItem(DEVOTIONAL_STORAGE_KEY) || "null",
-            );
+    const stored = readCachedDevotional();
+    if (stored) {
+        devotionalCache = stored;
+        return stored;
+    }
 
-            if (isFreshDevotionalCache(stored)) {
-                devotionalCache = stored;
-                return Promise.resolve(stored.data);
-            }
-        } catch (error) {
-            /* Ignore unreadable session storage and fetch fresh data. */
+    return null;
+}
+
+function decorateCachedDevotional(entry, reason = "cached") {
+    const isStaleDate = Boolean(entry.localDate && entry.localDate !== localIsoDate());
+    return {
+        ...entry.data,
+        _cacheMeta: {
+            fromCache: true,
+            isStaleDate,
+            cachedDate: entry.localDate || "",
+            cachedAt: entry.at || 0,
+            reason,
+        },
+    };
+}
+
+export function getTodayDevotional({ force = false, signal } = {}) {
+    const existing = getCachedDevotional();
+
+    if (isDeviceOffline()) {
+        if (existing) {
+            return Promise.resolve(decorateCachedDevotional(existing, "offline"));
         }
+
+        return Promise.reject(
+            new ApiError(
+                "Today's devotional isn't saved on this device yet.",
+                { status: 0, kind: "offline", code: "NO_CACHED_DEVOTIONAL" },
+            ),
+        );
+    }
+
+    if (!force && isFreshDevotionalCache(existing)) {
+        return Promise.resolve(existing.data);
     }
 
     if (!force && devotionalPromise) {
@@ -263,21 +398,22 @@ export function getTodayDevotional({ force = false, signal } = {}) {
     }
 
     const requestPromise = (async () => {
-        const data = await api.get("/api/devotional/today", { signal });
-        const entry = {
-            at: Date.now(),
-            localDate: localIsoDate(),
-            data,
-        };
-        devotionalCache = entry;
-
         try {
-            sessionStorage.setItem(DEVOTIONAL_STORAGE_KEY, JSON.stringify(entry));
+            const data = await api.get("/api/devotional/today", { signal });
+            const entry = {
+                at: Date.now(),
+                localDate: localIsoDate(),
+                data,
+            };
+            devotionalCache = entry;
+            writeCachedDevotional(entry);
+            return data;
         } catch (error) {
-            /* Storage is optional. */
+            if (error?.kind !== "aborted" && existing) {
+                return decorateCachedDevotional(existing, error?.kind || "unavailable");
+            }
+            throw error;
         }
-
-        return data;
     })().finally(() => {
         if (devotionalPromise === requestPromise) {
             devotionalPromise = null;
@@ -288,14 +424,12 @@ export function getTodayDevotional({ force = false, signal } = {}) {
     return requestPromise;
 }
 
-export function clearDevotionalCache() {
+export function clearDevotionalCache({ keepStored = true } = {}) {
     devotionalCache = null;
     devotionalPromise = null;
 
-    try {
-        sessionStorage.removeItem(DEVOTIONAL_STORAGE_KEY);
-    } catch (error) {
-        /* Storage is optional. */
+    if (!keepStored) {
+        clearStoredDevotional();
     }
 }
 

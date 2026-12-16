@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
     <meta
         name="description"
@@ -129,10 +129,16 @@
                 </div>
 
                 <div class="topbar-actions">
-                    <span class="guest-status" title="Your library is saved to an anonymous session in this browser.">
-                        <span class="status-dot" id="status-dot"></span>
+                    <button
+                        type="button"
+                        class="guest-status"
+                        id="connection-status"
+                        title="Your library is saved to an anonymous session in this browser."
+                        aria-live="polite"
+                    >
+                        <span class="status-dot" id="status-dot" aria-hidden="true"></span>
                         <span id="guest-status-text">Guest</span>
-                    </span>
+                    </button>
 
                     <button
                         id="theme-toggle"

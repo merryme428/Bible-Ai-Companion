@@ -1,5 +1,11 @@
 import { api } from "../api.js";
 import {
+    canUseApi,
+    getConnectivity,
+    isDeviceOffline,
+    subscribeConnectivity,
+} from "../connectivity.js";
+import {
     DEFAULT_TRANSLATION,
     findVerse,
     getBooks,
@@ -7,6 +13,11 @@ import {
     referenceLabel,
 } from "../data.js";
 import { openNoteDialog } from "../note-dialog.js";
+import {
+    readCachedLibrary,
+    updateCachedLibraryItem,
+    writeCachedLibrary,
+} from "../storage.js";
 import {
     confirmDialog,
     emptyState,
@@ -40,6 +51,73 @@ function booksFrom(result) {
     return result.status === "fulfilled" ? result.value : { books: [], byId: {} };
 }
 
+function offlineLibraryBanner(label) {
+    const info = getConnectivity();
+    const message = info.isOffline
+        ? `Showing saved ${label} from this device. Reconnect to sync changes.`
+        : `Showing saved ${label} while reconnecting to Sheep's.`;
+
+    return `
+        <div class="offline-inline-note library-offline-note" role="status">
+            <span class="offline-inline-dot${info.isOffline ? "" : " is-warm"}" aria-hidden="true"></span>
+            <p>${escapeHtml(message)}</p>
+        </div>
+    `;
+}
+
+function offlineLibraryEmptyState({ icon, title, label, action = "" }) {
+    const info = getConnectivity();
+    const message = info.isOffline
+        ? `No ${label} are saved on this device yet. Connect to the internet to load your library.`
+        : `Sheep's couldn't load your ${label} right now. This page will update automatically once reconnected.`;
+
+    return emptyState({
+        icon,
+        title,
+        message,
+        action: action || (!info.isOffline
+            ? '<button class="button button-ghost" type="button" data-retry>Try again</button>'
+            : '<a class="button button-ghost" href="#/read/JHN/3">Open Bible Reader</a>'),
+    });
+}
+
+async function fetchLibraryCollection({ collection, endpoint, field, signal }) {
+    const cached = readCachedLibrary(collection);
+
+    if (!canUseApi()) {
+        if (cached) {
+            return {
+                records: cached.items,
+                total: cached.total ?? cached.items.length,
+                fromCache: true,
+            };
+        }
+        return {
+            records: null,
+            total: 0,
+            fromCache: true,
+            unavailable: true,
+        };
+    }
+
+    try {
+        const data = await api.get(endpoint, { signal });
+        const records = data?.[field] || [];
+        const total = data?.total ?? records.length;
+        writeCachedLibrary(collection, records, total);
+        return { records, total, fromCache: false };
+    } catch (error) {
+        if (cached && error?.kind !== "aborted") {
+            return {
+                records: cached.items,
+                total: cached.total ?? cached.items.length,
+                fromCache: true,
+            };
+        }
+        throw error;
+    }
+}
+
 async function fillPreviews(container, records, ctx) {
     const groups = new Map();
 
@@ -55,11 +133,15 @@ async function fillPreviews(container, records, ctx) {
     }
 
     const keys = [...groups.keys()].slice(0, 12);
+    const offline = isDeviceOffline();
 
     const results = await Promise.allSettled(
         keys.map(async (key) => {
             const [translation, bookId, chapter] = key.split(".");
-            const data = await getChapter(bookId, Number(chapter), translation);
+            const data = await getChapter(bookId, Number(chapter), translation, {
+                cacheOnly: offline,
+                signal: ctx.signal,
+            });
             return { key, data };
         }),
     );
@@ -92,7 +174,9 @@ async function fillPreviews(container, records, ctx) {
         element.classList.remove("is-loading");
         element.textContent = verse
             ? `“${verse.text}”`
-            : "Open the passage to read this verse.";
+            : (offline
+                ? "Connect to the internet to preview this verse."
+                : "Open the passage to read this verse.");
     }
 }
 
@@ -104,37 +188,89 @@ function previewMarkup(record) {
     `;
 }
 
+function subscribeAutoRefresh(ctx, shouldRefresh) {
+    return subscribeConnectivity((info) => {
+        if (!ctx.isCurrent()) {
+            return;
+        }
+
+        if (info.canUseApi && shouldRefresh()) {
+            ctx.refresh();
+        }
+    });
+}
+
 /* -------------------------------------------------------------------------
  * Bookmarks
  * ---------------------------------------------------------------------- */
 
 export async function renderBookmarks(root, ctx) {
-    if (!ctx.sessionReady) {
-        root.innerHTML = errorView("Bookmarks need a connection to the API.");
-        return;
-    }
-
-    const [booksResult, listResult] = await Promise.allSettled([
+    let result;
+    const [booksResult, dataResult] = await Promise.allSettled([
         getBooks(),
-        api.get("/api/bookmarks/?limit=500"),
+        fetchLibraryCollection({
+            collection: "bookmarks",
+            endpoint: "/api/bookmarks/?limit=500",
+            field: "bookmarks",
+            signal: ctx.signal,
+        }),
     ]);
 
     if (!ctx.isCurrent()) {
         return;
     }
 
-    if (listResult.status === "rejected") {
-        root.innerHTML = errorView(
-            listResult.reason?.message || "Unable to load bookmarks.",
-            '<button class="button button-primary" type="button" data-retry>Try again</button>',
-        );
+    if (dataResult.status === "rejected") {
+        const err = dataResult.reason;
+        const isConnErr = ["offline", "network", "timeout"].includes(err?.kind);
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "Bookmarks",
+                description: "Your saved verses.",
+                action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
+            })}
+            ${
+                isConnErr
+                    ? offlineLibraryEmptyState({
+                        icon: "♡",
+                        title: "Bookmarks unavailable right now",
+                        label: "bookmarks",
+                    })
+                    : errorView(
+                        err?.message || "Unable to load bookmarks.",
+                        '<button class="button button-primary" type="button" data-retry>Try again</button>',
+                    )
+            }
+        `;
         root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
-        return;
+        return subscribeAutoRefresh(ctx, () => true);
     }
 
+    result = dataResult.value;
     const books = booksFrom(booksResult);
-    const records = listResult.value?.bookmarks || [];
-    const count = listResult.value?.total ?? records.length;
+
+    if (result.unavailable) {
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "Bookmarks",
+                description: "Saved verses from your guest session.",
+                action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
+            })}
+            ${offlineLibraryEmptyState({
+                icon: "♡",
+                title: isDeviceOffline() ? "Bookmarks aren't saved offline yet" : "Bookmarks unavailable right now",
+                label: "bookmarks",
+            })}
+        `;
+        root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+        return subscribeAutoRefresh(ctx, () => true);
+    }
+
+    const records = result.records || [];
+    const count = result.total ?? records.length;
+    const offlineMode = result.fromCache || !canUseApi();
 
     root.innerHTML = `
         ${head({
@@ -143,6 +279,8 @@ export async function renderBookmarks(root, ctx) {
             description: `${count} saved verse${count === 1 ? "" : "s"} · kept in this guest session.`,
             action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
         })}
+
+        ${offlineMode ? offlineLibraryBanner("bookmarks") : ""}
 
         <section class="library-list" aria-label="Bookmarked verses">
             ${
@@ -175,7 +313,8 @@ export async function renderBookmarks(root, ctx) {
                                             type="button"
                                             data-delete="${Number(record.id)}"
                                             aria-label="Delete bookmark"
-                                            title="Delete bookmark"
+                                            title="${offlineMode ? "Reconnect to delete bookmarks" : "Delete bookmark"}"
+                                            ${offlineMode ? "disabled" : ""}
                                         >✕</button>
                                     </div>
                                 </article>
@@ -197,7 +336,12 @@ export async function renderBookmarks(root, ctx) {
     list.onclick = async (event) => {
         const button = event.target.closest("[data-delete]");
 
-        if (!button) {
+        if (!button || button.disabled) {
+            return;
+        }
+
+        if (!canUseApi()) {
+            toast("Reconnect to remove bookmarks.", "info");
             return;
         }
 
@@ -218,16 +362,21 @@ export async function renderBookmarks(root, ctx) {
 
         try {
             await api.del(`/api/bookmarks/${button.dataset.delete}`);
+            updateCachedLibraryItem("bookmarks", (items) =>
+                items.filter((item) => Number(item.id) !== Number(button.dataset.delete)),
+            );
             toast("Bookmark deleted.");
             ctx.refresh();
         } catch (error) {
-            toast(error.message || "Unable to delete this bookmark.", "warning");
+            toast(error.message || "Unable to delete this bookmark.", "info");
         }
     };
 
     if (records.length) {
         fillPreviews(list, records, ctx);
     }
+
+    return subscribeAutoRefresh(ctx, () => offlineMode);
 }
 
 /* -------------------------------------------------------------------------
@@ -235,32 +384,71 @@ export async function renderBookmarks(root, ctx) {
  * ---------------------------------------------------------------------- */
 
 export async function renderHighlights(root, ctx) {
-    if (!ctx.sessionReady) {
-        root.innerHTML = errorView("Highlights need a connection to the API.");
-        return;
-    }
-
-    const [booksResult, listResult] = await Promise.allSettled([
+    const [booksResult, dataResult] = await Promise.allSettled([
         getBooks(),
-        api.get("/api/highlights/?limit=500"),
+        fetchLibraryCollection({
+            collection: "highlights",
+            endpoint: "/api/highlights/?limit=500",
+            field: "highlights",
+            signal: ctx.signal,
+        }),
     ]);
 
     if (!ctx.isCurrent()) {
         return;
     }
 
-    if (listResult.status === "rejected") {
-        root.innerHTML = errorView(
-            listResult.reason?.message || "Unable to load highlights.",
-            '<button class="button button-primary" type="button" data-retry>Try again</button>',
-        );
+    if (dataResult.status === "rejected") {
+        const err = dataResult.reason;
+        const isConnErr = ["offline", "network", "timeout"].includes(err?.kind);
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "Highlights",
+                description: "Your highlighted verses.",
+                action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
+            })}
+            ${
+                isConnErr
+                    ? offlineLibraryEmptyState({
+                        icon: "✎",
+                        title: "Highlights unavailable right now",
+                        label: "highlights",
+                    })
+                    : errorView(
+                        err?.message || "Unable to load highlights.",
+                        '<button class="button button-primary" type="button" data-retry>Try again</button>',
+                    )
+            }
+        `;
         root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
-        return;
+        return subscribeAutoRefresh(ctx, () => true);
     }
 
+    const result = dataResult.value;
     const books = booksFrom(booksResult);
-    const records = listResult.value?.highlights || [];
-    const count = listResult.value?.total ?? records.length;
+
+    if (result.unavailable) {
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "Highlights",
+                description: "Colour-coded verses for quick recall.",
+                action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
+            })}
+            ${offlineLibraryEmptyState({
+                icon: "✎",
+                title: isDeviceOffline() ? "Highlights aren't saved offline yet" : "Highlights unavailable right now",
+                label: "highlights",
+            })}
+        `;
+        root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+        return subscribeAutoRefresh(ctx, () => true);
+    }
+
+    const records = result.records || [];
+    const count = result.total ?? records.length;
+    const offlineMode = result.fromCache || !canUseApi();
 
     root.innerHTML = `
         ${head({
@@ -269,6 +457,8 @@ export async function renderHighlights(root, ctx) {
             description: `${count} highlighted verse${count === 1 ? "" : "s"} · colour-coded for quick recall.`,
             action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
         })}
+
+        ${offlineMode ? offlineLibraryBanner("highlights") : ""}
 
         <section class="library-list" aria-label="Highlighted verses">
             ${
@@ -304,7 +494,8 @@ export async function renderHighlights(root, ctx) {
                                             type="button"
                                             data-delete="${Number(record.id)}"
                                             aria-label="Delete highlight"
-                                            title="Delete highlight"
+                                            title="${offlineMode ? "Reconnect to remove highlights" : "Delete highlight"}"
+                                            ${offlineMode ? "disabled" : ""}
                                         >✕</button>
                                     </div>
                                 </article>
@@ -326,7 +517,12 @@ export async function renderHighlights(root, ctx) {
     list.onclick = async (event) => {
         const button = event.target.closest("[data-delete]");
 
-        if (!button) {
+        if (!button || button.disabled) {
+            return;
+        }
+
+        if (!canUseApi()) {
+            toast("Reconnect to remove highlights.", "info");
             return;
         }
 
@@ -347,16 +543,21 @@ export async function renderHighlights(root, ctx) {
 
         try {
             await api.del(`/api/highlights/${button.dataset.delete}`);
+            updateCachedLibraryItem("highlights", (items) =>
+                items.filter((item) => Number(item.id) !== Number(button.dataset.delete)),
+            );
             toast("Highlight removed.");
             ctx.refresh();
         } catch (error) {
-            toast(error.message || "Unable to remove this highlight.", "warning");
+            toast(error.message || "Unable to remove this highlight.", "info");
         }
     };
 
     if (records.length) {
         fillPreviews(list, records, ctx);
     }
+
+    return subscribeAutoRefresh(ctx, () => offlineMode);
 }
 
 /* -------------------------------------------------------------------------
@@ -364,32 +565,83 @@ export async function renderHighlights(root, ctx) {
  * ---------------------------------------------------------------------- */
 
 export async function renderNotes(root, ctx) {
-    if (!ctx.sessionReady) {
-        root.innerHTML = errorView("Notes need a connection to the API.");
-        return;
-    }
-
-    const [booksResult, listResult] = await Promise.allSettled([
+    const [booksResult, dataResult] = await Promise.allSettled([
         getBooks(),
-        api.get("/api/notes/?limit=200"),
+        fetchLibraryCollection({
+            collection: "notes",
+            endpoint: "/api/notes/?limit=200",
+            field: "notes",
+            signal: ctx.signal,
+        }),
     ]);
 
     if (!ctx.isCurrent()) {
         return;
     }
 
-    if (listResult.status === "rejected") {
-        root.innerHTML = errorView(
-            listResult.reason?.message || "Unable to load notes.",
-            '<button class="button button-primary" type="button" data-retry>Try again</button>',
-        );
+    if (dataResult.status === "rejected") {
+        const err = dataResult.reason;
+        const isConnErr = ["offline", "network", "timeout"].includes(err?.kind);
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "My Notes",
+                description: "Thoughts to carry with you.",
+                action: '<button class="button button-primary" type="button" data-new-note>+ New note</button>',
+            })}
+            ${
+                isConnErr
+                    ? offlineLibraryEmptyState({
+                        icon: "▧",
+                        title: "Notes unavailable right now",
+                        label: "notes",
+                        action: '<button class="button button-ghost" type="button" data-new-note>Draft a note</button>',
+                    })
+                    : errorView(
+                        err?.message || "Unable to load notes.",
+                        '<button class="button button-primary" type="button" data-retry>Try again</button>',
+                    )
+            }
+        `;
         root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
-        return;
+        root.onclick = (event) => {
+            if (event.target.closest("[data-new-note]")) {
+                openNoteDialog({ onSaved: () => ctx.refresh() });
+            }
+        };
+        return subscribeAutoRefresh(ctx, () => true);
     }
 
+    const result = dataResult.value;
     const books = booksFrom(booksResult);
-    const records = listResult.value?.notes || [];
-    const count = listResult.value?.total ?? records.length;
+
+    if (result.unavailable) {
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "My Notes",
+                description: "Thoughts to carry with you.",
+                action: '<button class="button button-primary" type="button" data-new-note>+ New note</button>',
+            })}
+            ${offlineLibraryEmptyState({
+                icon: "▧",
+                title: isDeviceOffline() ? "Notes aren't saved offline yet" : "Notes unavailable right now",
+                label: "notes",
+                action: '<button class="button button-ghost" type="button" data-new-note>Draft a note</button>',
+            })}
+        `;
+        root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+        root.onclick = (event) => {
+            if (event.target.closest("[data-new-note]")) {
+                openNoteDialog({ onSaved: () => ctx.refresh() });
+            }
+        };
+        return subscribeAutoRefresh(ctx, () => true);
+    }
+
+    const records = result.records || [];
+    const count = result.total ?? records.length;
+    const offlineMode = result.fromCache || !canUseApi();
 
     root.innerHTML = `
         ${head({
@@ -398,6 +650,8 @@ export async function renderNotes(root, ctx) {
             description: `${count} personal note${count === 1 ? "" : "s"} · thoughts to carry with you.`,
             action: '<button class="button button-primary" type="button" data-new-note>+ New note</button>',
         })}
+
+        ${offlineMode ? offlineLibraryBanner("notes") : ""}
 
         <section class="notes-grid" aria-label="Personal notes">
             ${
@@ -432,9 +686,14 @@ export async function renderNotes(root, ctx) {
 
                                     <div class="note-actions">
                                         <button class="text-button" type="button" data-edit="${Number(note.id)}">
-                                            Edit
+                                            ${offlineMode ? "View / Draft" : "Edit"}
                                         </button>
-                                        <button class="text-button text-danger" type="button" data-delete="${Number(note.id)}">
+                                        <button
+                                            class="text-button text-danger"
+                                            type="button"
+                                            data-delete="${Number(note.id)}"
+                                            ${offlineMode ? 'disabled title="Reconnect to delete notes"' : ""}
+                                        >
                                             Delete
                                         </button>
                                     </div>
@@ -472,7 +731,12 @@ export async function renderNotes(root, ctx) {
 
         const deleteButton = event.target.closest("[data-delete]");
 
-        if (!deleteButton) {
+        if (!deleteButton || deleteButton.disabled) {
+            return;
+        }
+
+        if (!canUseApi()) {
+            toast("Reconnect to delete notes.", "info");
             return;
         }
 
@@ -491,12 +755,17 @@ export async function renderNotes(root, ctx) {
 
         try {
             await api.del(`/api/notes/${deleteButton.dataset.delete}`);
+            updateCachedLibraryItem("notes", (items) =>
+                items.filter((item) => Number(item.id) !== Number(deleteButton.dataset.delete)),
+            );
             toast("Note deleted.");
             ctx.refresh();
         } catch (error) {
-            toast(error.message || "Unable to delete this note.", "warning");
+            toast(error.message || "Unable to delete this note.", "info");
         }
     };
+
+    return subscribeAutoRefresh(ctx, () => offlineMode);
 }
 
 /* -------------------------------------------------------------------------
@@ -504,32 +773,71 @@ export async function renderNotes(root, ctx) {
  * ---------------------------------------------------------------------- */
 
 export async function renderHistory(root, ctx) {
-    if (!ctx.sessionReady) {
-        root.innerHTML = errorView("Reading history needs a connection to the API.");
-        return;
-    }
-
-    const [booksResult, listResult] = await Promise.allSettled([
+    const [booksResult, dataResult] = await Promise.allSettled([
         getBooks(),
-        api.get("/api/reading-history/?limit=200"),
+        fetchLibraryCollection({
+            collection: "reading_history",
+            endpoint: "/api/reading-history/?limit=200",
+            field: "reading_history",
+            signal: ctx.signal,
+        }),
     ]);
 
     if (!ctx.isCurrent()) {
         return;
     }
 
-    if (listResult.status === "rejected") {
-        root.innerHTML = errorView(
-            listResult.reason?.message || "Unable to load reading history.",
-            '<button class="button button-primary" type="button" data-retry>Try again</button>',
-        );
+    if (dataResult.status === "rejected") {
+        const err = dataResult.reason;
+        const isConnErr = ["offline", "network", "timeout"].includes(err?.kind);
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "Reading History",
+                description: "Pick up where you left off.",
+                action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
+            })}
+            ${
+                isConnErr
+                    ? offlineLibraryEmptyState({
+                        icon: "◷",
+                        title: "Reading history unavailable right now",
+                        label: "reading history",
+                    })
+                    : errorView(
+                        err?.message || "Unable to load reading history.",
+                        '<button class="button button-primary" type="button" data-retry>Try again</button>',
+                    )
+            }
+        `;
         root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
-        return;
+        return subscribeAutoRefresh(ctx, () => true);
     }
 
+    const result = dataResult.value;
     const books = booksFrom(booksResult);
-    const records = listResult.value?.reading_history || [];
-    const count = listResult.value?.total ?? records.length;
+
+    if (result.unavailable) {
+        root.innerHTML = `
+            ${head({
+                eyebrow: "MY LIBRARY",
+                title: "Reading History",
+                description: "Pick up where you left off.",
+                action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
+            })}
+            ${offlineLibraryEmptyState({
+                icon: "◷",
+                title: isDeviceOffline() ? "Reading history isn't saved offline yet" : "Reading history unavailable right now",
+                label: "reading history",
+            })}
+        `;
+        root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+        return subscribeAutoRefresh(ctx, () => true);
+    }
+
+    const records = result.records || [];
+    const count = result.total ?? records.length;
+    const offlineMode = result.fromCache || !canUseApi();
 
     root.innerHTML = `
         ${head({
@@ -538,6 +846,8 @@ export async function renderHistory(root, ctx) {
             description: `${count} recent chapter${count === 1 ? "" : "s"} · pick up where you left off.`,
             action: '<a class="button button-primary" href="#/read/JHN/3">Read Bible</a>',
         })}
+
+        ${offlineMode ? offlineLibraryBanner("reading history") : ""}
 
         <section class="history-list" aria-label="Reading history">
             ${
@@ -571,7 +881,8 @@ export async function renderHistory(root, ctx) {
                                             type="button"
                                             data-delete="${Number(record.id)}"
                                             aria-label="Delete history entry"
-                                            title="Delete history entry"
+                                            title="${offlineMode ? "Reconnect to remove history" : "Delete history entry"}"
+                                            ${offlineMode ? "disabled" : ""}
                                         >✕</button>
                                     </div>
                                 </article>
@@ -593,7 +904,12 @@ export async function renderHistory(root, ctx) {
     list.onclick = async (event) => {
         const button = event.target.closest("[data-delete]");
 
-        if (!button) {
+        if (!button || button.disabled) {
+            return;
+        }
+
+        if (!canUseApi()) {
+            toast("Reconnect to remove history entries.", "info");
             return;
         }
 
@@ -609,10 +925,15 @@ export async function renderHistory(root, ctx) {
 
         try {
             await api.del(`/api/reading-history/${button.dataset.delete}`);
+            updateCachedLibraryItem("reading_history", (items) =>
+                items.filter((item) => Number(item.id) !== Number(button.dataset.delete)),
+            );
             toast("History entry removed.");
             ctx.refresh();
         } catch (error) {
-            toast(error.message || "Unable to remove this entry.", "warning");
+            toast(error.message || "Unable to remove this entry.", "info");
         }
     };
+
+    return subscribeAutoRefresh(ctx, () => offlineMode);
 }

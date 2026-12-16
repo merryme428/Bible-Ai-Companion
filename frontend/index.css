@@ -76,6 +76,12 @@
     /* Elevation */
     --shadow-soft: 0 1px 2px rgba(30, 41, 37, 0.04), 0 14px 34px rgba(30, 41, 37, 0.06);
     --shadow-pop:  0 18px 60px rgba(18, 28, 24, 0.22);
+
+    /* Device safe areas (edge-to-edge system bars and display cutouts) */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
 }
 
 :root[data-theme="dark"] {
@@ -238,7 +244,7 @@ img {
 }
 
 .skip-link:focus {
-    top: 16px;
+    top: calc(16px + var(--safe-top));
     text-decoration: none;
 }
 
@@ -289,7 +295,8 @@ body.ai-drawer-open {
     height: 100dvh;
     display: flex;
     flex-direction: column;
-    padding: 28px 18px 20px;
+    padding: calc(28px + var(--safe-top)) calc(18px + var(--safe-right))
+        max(20px, var(--safe-bottom)) calc(18px + var(--safe-left));
     background: var(--sidebar-bg);
     border-right: 1px solid var(--line);
     overflow-y: auto;
@@ -436,7 +443,8 @@ body.ai-drawer-open {
     width: 100%;
     max-width: calc(var(--content-w) + 112px);
     margin: 0 auto;
-    padding: 28px 56px 48px;
+    padding: calc(28px + var(--safe-top)) calc(56px + var(--safe-right))
+        calc(48px + var(--safe-bottom)) calc(56px + var(--safe-left));
 }
 
 .eyebrow {
@@ -601,20 +609,57 @@ body.ai-drawer-open {
     color: var(--text);
     font-size: 0.82rem;
     font-weight: 500;
+    line-height: 1.2;
     white-space: nowrap;
+    cursor: default;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.guest-status.is-offline {
+    background: var(--bg-soft);
+    color: var(--muted);
+}
+
+.guest-status.is-limited {
+    background: var(--sand-bg);
+    border-color: var(--line);
+    color: var(--sand-ink);
+}
+
+.guest-status.is-interactive {
+    cursor: pointer;
+}
+
+.guest-status.is-interactive:hover {
+    border-color: var(--line-strong);
 }
 
 .status-dot {
     width: 8px;
     height: 8px;
+    flex-shrink: 0;
     border-radius: 50%;
     background: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .status-dot.is-offline {
-    background: var(--danger);
-    box-shadow: 0 0 0 3px var(--danger-soft);
+    background: var(--muted);
+    box-shadow: 0 0 0 3px var(--line);
+}
+
+.status-dot.is-limited {
+    background: var(--sand-ink);
+    box-shadow: 0 0 0 3px var(--sand-bg);
+}
+
+.status-dot.is-checking {
+    animation: statusPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes statusPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
 }
 
 .view {
@@ -743,6 +788,12 @@ body.ai-drawer-open {
 .text-button:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
+}
+
+.text-button:disabled {
+    opacity: 0.42;
+    cursor: default;
+    text-decoration: none;
 }
 
 .text-danger {
@@ -1546,8 +1597,8 @@ html:not(.has-js) #boot-loading {
     justify-content: space-between;
     gap: 20px;
     flex-wrap: wrap;
-    padding: 28px 32px;
-    border: 1px dashed var(--line-strong);
+    padding: 26px 30px;
+    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--surface);
 }
@@ -1558,13 +1609,111 @@ html:not(.has-js) #boot-loading {
 
 .devotional-fallback-copy h3 {
     margin: 8px 0 6px;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
 }
 
 .devotional-fallback-copy p {
     color: var(--muted);
-    font-size: 0.94rem;
-    line-height: 1.65;
+    font-size: 0.92rem;
+    line-height: 1.62;
+}
+
+/* Compact homepage devotional offline state */
+.devotional-offline-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 22px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+}
+
+.devotional-offline-copy {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+}
+
+.devotional-offline-symbol {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--bg-soft);
+    color: var(--muted);
+    font-size: 0.92rem;
+}
+
+.devotional-offline-text {
+    min-width: 0;
+}
+
+.devotional-offline-text .eyebrow {
+    color: var(--muted);
+}
+
+.devotional-offline-text p {
+    margin-top: 2px;
+    color: var(--text);
+    font-size: 0.88rem;
+    line-height: 1.45;
+}
+
+.offline-subtle-tag {
+    flex-shrink: 0;
+    padding: 5px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-soft);
+    color: var(--muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+/* Shared subtle inline offline / cache status strip */
+.offline-inline-note {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--bg-soft);
+    color: var(--muted);
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.offline-inline-note.is-compact {
+    margin-bottom: 16px;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+}
+
+.library-offline-note {
+    margin-bottom: 20px;
+}
+
+.offline-inline-note p {
+    margin: 0;
+}
+
+.offline-inline-dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--muted);
+}
+
+.offline-inline-dot.is-warm {
+    background: var(--sand-ink);
 }
 
 /* Full devotional view */
@@ -1980,6 +2129,7 @@ html:not(.has-js) #boot-loading {
 }
 
 .chapter-option {
+    position: relative;
     display: inline-grid;
     place-items: center;
     min-height: 42px;
@@ -1991,7 +2141,157 @@ html:not(.has-js) #boot-loading {
     font-size: 0.88rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.chapter-option.is-cached::after {
+    content: "";
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--accent);
+    transform: translateX(-50%);
+}
+
+.chapter-option.is-selected.is-cached::after {
+    background: var(--on-accent);
+}
+
+.chapter-option.is-uncached-offline {
+    opacity: 0.42;
+}
+
+.book-option.is-uncached-offline,
+.translation-option.is-uncached-offline {
+    opacity: 0.56;
+}
+
+.book-option.is-cached .book-option-meta {
+    color: var(--accent);
+}
+
+.picker-offline-hint {
+    margin: 0 0 8px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: var(--bg-soft);
+    color: var(--muted);
+    font-size: 0.74rem;
+    line-height: 1.4;
+}
+
+.translation-option-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cached-pill {
+    flex-shrink: 0;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--sage-bg);
+    color: var(--sage-ink);
+    font-size: 0.66rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.cached-pill.is-online-only {
+    background: var(--bg-soft);
+    color: var(--muted);
+}
+
+.reader-offline-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+    padding: 36px 24px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+}
+
+.reader-card .reader-offline-card {
+    padding: 18px 8px;
+    border: 0;
+    background: transparent;
+}
+
+.reader-offline-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: var(--bg-soft);
+    color: var(--muted);
+    font-size: 1.2rem;
+}
+
+.reader-offline-card h3 {
+    font-size: 1.35rem;
+}
+
+.reader-offline-card p {
+    max-width: 48ch;
+    color: var(--muted);
+    font-size: 0.92rem;
+    line-height: 1.6;
+}
+
+.reader-offline-actions {
+    margin-top: 6px;
+}
+
+.reader-saved-list {
+    width: 100%;
+    max-width: 560px;
+    margin-top: 16px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+}
+
+.saved-chapter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.saved-chapter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-soft);
+    color: var(--ink);
+    font-size: 0.82rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.saved-chapter-chip:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent-soft);
+    color: var(--accent);
+    text-decoration: none;
+}
+
+.saved-chapter-chip small {
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 600;
 }
 
 .chapter-option:hover,
@@ -2796,15 +3096,41 @@ html:not(.has-js) #boot-loading {
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    background: var(--danger-soft);
-    color: var(--danger);
-    font-size: 0.78rem;
+    background: var(--sand-bg);
+    color: var(--sand-ink);
+    font-size: 0.9rem;
     font-weight: 700;
 }
 
 .chat-retry-copy p {
     margin: 0;
     line-height: 1.45;
+}
+
+.conversation-cache-note {
+    margin: 0 4px 8px;
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 500;
+}
+
+.conversation-offline-hint {
+    margin-left: 6px;
+    color: var(--muted);
+    font-size: 0.68rem;
+    opacity: 0.85;
+}
+
+.composer-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px clamp(16px, 3vw, 34px);
+    border-top: 1px solid var(--line);
+    background: var(--bg-soft);
+    color: var(--muted);
+    font-size: 0.78rem;
+    line-height: 1.4;
 }
 
 .composer {
@@ -2838,6 +3164,10 @@ html:not(.has-js) #boot-loading {
 
 .composer .button {
     height: 44px;
+}
+
+body.keyboard-open .composer-hint {
+    display: none;
 }
 
 .composer-hint {
@@ -3122,17 +3452,19 @@ html:not(.has-js) #boot-loading {
    -------------------------------------------------------------------------- */
 
 .dialog {
-    width: min(560px, calc(100vw - 32px));
+    width: min(560px, calc(100vw - 32px - var(--safe-left) - var(--safe-right)));
+    max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
     padding: 0;
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     background: var(--surface);
     color: var(--text);
     box-shadow: var(--shadow-pop);
+    overflow-y: auto;
 }
 
 .dialog-wide {
-    width: min(700px, calc(100vw - 32px));
+    width: min(700px, calc(100vw - 32px - var(--safe-left) - var(--safe-right)));
 }
 
 .dialog::backdrop {
@@ -3249,6 +3581,12 @@ html:not(.has-js) #boot-loading {
     font-size: 0.84rem;
 }
 
+.form-error.is-calm {
+    border: 1px solid var(--line);
+    background: var(--bg-soft);
+    color: var(--text);
+}
+
 .color-options {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -3300,7 +3638,7 @@ html:not(.has-js) #boot-loading {
 
 .toast {
     position: fixed;
-    top: 20px;
+    top: calc(20px + var(--safe-top));
     left: 50%;
     z-index: 120;
     max-width: calc(100vw - 32px);
@@ -3358,7 +3696,8 @@ html:not(.has-js) #boot-loading {
         width: min(84vw, 320px);
         height: 100vh;
         height: 100dvh;
-        padding: 22px 18px 20px;
+        padding: calc(22px + var(--safe-top)) calc(18px + var(--safe-right))
+            max(20px, var(--safe-bottom)) calc(18px + var(--safe-left));
         border-right: 1px solid var(--line);
         border-bottom: 0;
         box-shadow: var(--shadow-pop);
@@ -3376,7 +3715,7 @@ html:not(.has-js) #boot-loading {
 
     .sidebar-close {
         position: absolute;
-        top: 16px;
+        top: calc(16px + var(--safe-top));
         right: 14px;
         z-index: 1;
         display: grid;
@@ -3440,7 +3779,8 @@ html:not(.has-js) #boot-loading {
     .main-content {
         width: 100%;
         max-width: none;
-        padding: 20px clamp(18px, 3.2vw, 36px) 40px;
+        padding: calc(20px + var(--safe-top)) calc(clamp(18px, 3.2vw, 36px) + var(--safe-right))
+            calc(40px + var(--safe-bottom)) calc(clamp(18px, 3.2vw, 36px) + var(--safe-left));
     }
 
     .welcome-banner {
@@ -3465,7 +3805,8 @@ html:not(.has-js) #boot-loading {
         max-width: none;
         height: 100vh;
         height: 100dvh;
-        padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+        padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right))
+            max(12px, var(--safe-bottom)) calc(12px + var(--safe-left));
         overflow: hidden;
     }
 
@@ -3509,7 +3850,8 @@ html:not(.has-js) #boot-loading {
         height: 100vh;
         height: 100dvh;
         max-height: none;
-        padding: 20px 16px max(20px, env(safe-area-inset-bottom));
+        padding: calc(20px + var(--safe-top)) calc(16px + var(--safe-right))
+            max(20px, var(--safe-bottom)) calc(16px + var(--safe-left));
         border: 0;
         border-right: 1px solid var(--line);
         border-radius: 0;
@@ -3677,7 +4019,8 @@ html:not(.has-js) #boot-loading {
 
 @media (max-width: 640px) {
     .main-content {
-        padding: 16px 16px 32px;
+        padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right))
+            calc(32px + var(--safe-bottom)) calc(16px + var(--safe-left));
     }
 
     .topbar {
@@ -3686,7 +4029,7 @@ html:not(.has-js) #boot-loading {
     }
 
     .toast {
-        top: 78px;
+        top: calc(78px + var(--safe-top));
     }
 
     .welcome-banner {
@@ -3722,6 +4065,15 @@ html:not(.has-js) #boot-loading {
 
     .devotional-fallback-card {
         padding: 22px 20px;
+    }
+
+    .devotional-offline-strip {
+        padding: 14px 16px;
+        gap: 12px;
+    }
+
+    .devotional-offline-copy {
+        gap: 10px;
     }
 
     .devotional-page-head {
@@ -3920,8 +4272,8 @@ html:not(.has-js) #boot-loading {
 @media (max-width: 420px) {
     .ai-sidebar {
         width: min(92vw, 330px);
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: calc(14px + var(--safe-left));
+        padding-right: calc(14px + var(--safe-right));
     }
 
     .ai-sidebar-head {

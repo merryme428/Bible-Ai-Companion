@@ -1,5 +1,11 @@
 import { api, savePreferences } from "../api.js";
 import {
+    canUseApi,
+    getConnectivity,
+    isDeviceOffline,
+    subscribeConnectivity,
+} from "../connectivity.js";
+import {
     adjacentChapter,
     aiDraftForPassage,
     bookOptions,
@@ -7,9 +13,13 @@ import {
     chapterOptions,
     DEFAULT_TRANSLATION,
     getBooks,
+    getCachedBooksForTranslation,
+    getCachedChaptersForBook,
+    getCachedTranslationStats,
     getChapter,
     getSelectedTranslation,
     getTranslations,
+    listCachedChapters,
     referenceLabel,
     setSelectedTranslation,
     translationLabel,
@@ -17,6 +27,11 @@ import {
     verseKey,
 } from "../data.js";
 import { openNoteDialog } from "../note-dialog.js";
+import {
+    readCachedLibrary,
+    updateCachedLibraryItem,
+    writeCachedLibrary,
+} from "../storage.js";
 import {
     closeDialog,
     escapeHtml,
@@ -106,24 +121,39 @@ function chapterMarkMap(records, bookId, chapter, translationId) {
 }
 
 async function loadChapterMarks(bookId, chapter, translationId) {
+    const cachedBookmarks = readCachedLibrary("bookmarks")?.items || [];
+    const cachedHighlights = readCachedLibrary("highlights")?.items || [];
+
+    if (!canUseApi()) {
+        return {
+            bookmarks: chapterMarkMap(cachedBookmarks, bookId, chapter, translationId),
+            highlights: chapterMarkMap(cachedHighlights, bookId, chapter, translationId),
+        };
+    }
+
     const [bookmarks, highlights] = await Promise.allSettled([
         api.get("/api/bookmarks/?limit=500"),
         api.get("/api/highlights/?limit=500"),
     ]);
 
+    const bookmarkList = bookmarks.status === "fulfilled"
+        ? (bookmarks.value.bookmarks || [])
+        : cachedBookmarks;
+    const highlightList = highlights.status === "fulfilled"
+        ? (highlights.value.highlights || [])
+        : cachedHighlights;
+
+    if (bookmarks.status === "fulfilled") {
+        writeCachedLibrary("bookmarks", bookmarkList, bookmarks.value.total);
+    }
+
+    if (highlights.status === "fulfilled") {
+        writeCachedLibrary("highlights", highlightList, highlights.value.total);
+    }
+
     return {
-        bookmarks: chapterMarkMap(
-            bookmarks.status === "fulfilled" ? bookmarks.value.bookmarks : [],
-            bookId,
-            chapter,
-            translationId,
-        ),
-        highlights: chapterMarkMap(
-            highlights.status === "fulfilled" ? highlights.value.highlights : [],
-            bookId,
-            chapter,
-            translationId,
-        ),
+        bookmarks: chapterMarkMap(bookmarkList, bookId, chapter, translationId),
+        highlights: chapterMarkMap(highlightList, bookId, chapter, translationId),
     };
 }
 
@@ -163,6 +193,61 @@ function renderBlocks(blocks) {
         .join("");
 }
 
+function renderSavedChaptersQuickLinks(translationsById = {}) {
+    const cached = listCachedChapters().slice(0, 8);
+    if (!cached.length) {
+        return "";
+    }
+
+    const chips = cached
+        .map((entry) => {
+            const meta = translationsById[entry.translationId];
+            const abbr = meta
+                ? translationLabel(meta)
+                : (entry.translationId === DEFAULT_TRANSLATION ? "KJV" : entry.translationId);
+            const label = `${entry.bookName || entry.bookId} ${entry.chapter}`;
+
+            return `
+                <a
+                    class="saved-chapter-chip"
+                    href="${readHref(entry.bookId, entry.chapter, entry.translationId)}"
+                >
+                    <span>${escapeHtml(label)}</span>
+                    <small>${escapeHtml(abbr)}</small>
+                </a>
+            `;
+        })
+        .join("");
+
+    return `
+        <div class="reader-saved-list">
+            <span class="eyebrow">AVAILABLE OFFLINE ON THIS DEVICE</span>
+            <div class="saved-chapter-chips">${chips}</div>
+        </div>
+    `;
+}
+
+function renderReaderOfflineState({
+    title,
+    message,
+    translationsById = {},
+    showRetry = false,
+}) {
+    return `
+        <div class="reader-offline-card" role="status">
+            <div class="reader-offline-icon" aria-hidden="true">▤</div>
+            <h3>${escapeHtml(title)}</h3>
+            <p>${escapeHtml(message)}</p>
+            ${
+                showRetry
+                    ? '<div class="reader-offline-actions"><button class="button button-ghost" type="button" data-retry>Try again</button></div>'
+                    : ""
+            }
+            ${renderSavedChaptersQuickLinks(translationsById)}
+        </div>
+    `;
+}
+
 export default async function renderReader(root, ctx, route) {
     const requestedBook = String(route.segments[1] || "JHN").toUpperCase();
     const requestedChapter = Number.parseInt(route.segments[2] || "3", 10) || 1;
@@ -172,6 +257,27 @@ export default async function renderReader(root, ctx, route) {
     try {
         translationsData = await getTranslations();
     } catch (error) {
+        const offline = isDeviceOffline() || ["offline", "network", "timeout"].includes(error?.kind);
+
+        if (offline) {
+            root.innerHTML = renderReaderOfflineState({
+                title: isDeviceOffline()
+                    ? "Bible reading isn't saved on this device yet"
+                    : "Unable to reach the Bible catalog right now",
+                message: isDeviceOffline()
+                    ? "Connect to the internet once to open a chapter. Chapters and translations you read are saved locally for offline reading."
+                    : "Sheep's will reload automatically once the connection returns.",
+                showRetry: !isDeviceOffline(),
+            });
+            root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+            const unsub = subscribeConnectivity((info) => {
+                if (ctx.isCurrent() && info.status === "online") {
+                    ctx.refresh();
+                }
+            });
+            return () => unsub();
+        }
+
         root.innerHTML = errorView(
             error.message || "Unable to load the Bible translation list.",
             '<button class="button button-primary" type="button" data-retry>Try again</button>',
@@ -204,7 +310,7 @@ export default async function renderReader(root, ctx, route) {
 
     setSelectedTranslation(translation.id);
 
-    if (ctx.sessionReady) {
+    if (canUseApi()) {
         savePreferences({ default_translation: translation.id }).catch(() => {
             /* The local selection still works for this visit. */
         });
@@ -215,6 +321,26 @@ export default async function renderReader(root, ctx, route) {
     try {
         booksData = await getBooks(translation.id);
     } catch (error) {
+        const offline = isDeviceOffline() || ["offline", "network", "timeout"].includes(error?.kind);
+
+        if (offline) {
+            root.innerHTML = renderReaderOfflineState({
+                title: `${translationName(translation)} isn't saved offline yet`,
+                message: isDeviceOffline()
+                    ? "Only translations you have previously opened are saved on this device. Connect to the internet to load this translation, or choose a saved chapter below."
+                    : "Unable to load this translation right now. It will retry automatically once reconnected.",
+                translationsById: translationsData.byId,
+                showRetry: !isDeviceOffline(),
+            });
+            root.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+            const unsub = subscribeConnectivity((info) => {
+                if (ctx.isCurrent() && info.status === "online") {
+                    ctx.refresh();
+                }
+            });
+            return () => unsub();
+        }
+
         root.innerHTML = errorView(
             error.message || "Unable to load the Bible book list.",
             '<button class="button button-primary" type="button" data-retry>Try again</button>',
@@ -326,7 +452,7 @@ export default async function renderReader(root, ctx, route) {
                     </button>
 
                     <div class="picker-panel chapter-panel" id="chapter-panel" hidden>
-                        <div class="picker-panel-head">
+                        <div class="picker-panel-head" id="chapter-panel-head">
                             <strong>${escapeHtml(book.name)}</strong>
                             <span>${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"}</span>
                         </div>
@@ -356,6 +482,10 @@ export default async function renderReader(root, ctx, route) {
                     </button>
 
                     <div class="translation-panel" id="translation-panel" hidden>
+                        <p class="picker-offline-hint" id="translation-offline-hint" hidden>
+                            Only translations with saved chapters are available offline.
+                        </p>
+
                         <label class="translation-search-field">
                             <span class="visually-hidden">Search translations</span>
                             <input
@@ -407,7 +537,7 @@ export default async function renderReader(root, ctx, route) {
             </div>
         </div>
 
-        <p class="reader-hint">
+        <p class="reader-hint" id="reader-hint">
             Select any verse to bookmark it, highlight it, write a note, or ask Sheep's about it.
         </p>
 
@@ -459,12 +589,14 @@ export default async function renderReader(root, ctx, route) {
     const bookOptionsList = document.getElementById("book-options");
     const chapterToggle = document.getElementById("chapter-toggle");
     const chapterPanel = document.getElementById("chapter-panel");
+    const chapterPanelHead = document.getElementById("chapter-panel-head");
     const chapterOptionsGrid = document.getElementById("chapter-options");
     const prevButton = document.getElementById("reader-prev");
     const nextButton = document.getElementById("reader-next");
 
     const translationToggle = document.getElementById("translation-toggle");
     const translationPanel = document.getElementById("translation-panel");
+    const translationOfflineHint = document.getElementById("translation-offline-hint");
     const translationSearch = document.getElementById("translation-search");
     const translationLanguage = document.getElementById("translation-language");
     const translationOptions = document.getElementById("translation-options");
@@ -494,6 +626,8 @@ export default async function renderReader(root, ctx, route) {
     }
 
     function renderBookOptions() {
+        const offline = isDeviceOffline();
+        const cachedCounts = getCachedBooksForTranslation(translation.id);
         const query = bookQuery.trim().toLowerCase();
         const matches = query
             ? books.filter((item) => [
@@ -513,17 +647,22 @@ export default async function renderReader(root, ctx, route) {
             .map((item) => {
                 const selected = item.id === book.id;
                 const chaptersCount = Math.max(1, Number(item.numberOfChapters) || 1);
+                const savedCount = cachedCounts.get(item.id) || 0;
+                const uncachedOffline = offline && savedCount === 0;
+                const metaText = savedCount > 0
+                    ? `${savedCount} saved · ${chaptersCount} ch`
+                    : `${chaptersCount} ch`;
 
                 return `
                     <button
                         type="button"
-                        class="translation-option book-option${selected ? " is-selected" : ""}"
+                        class="translation-option book-option${selected ? " is-selected" : ""}${savedCount > 0 ? " is-cached" : ""}${uncachedOffline ? " is-uncached-offline" : ""}"
                         role="option"
                         aria-selected="${selected ? "true" : "false"}"
                         data-book-id="${escapeHtml(item.id)}"
                     >
                         <span class="book-option-name">${escapeHtml(item.name)}</span>
-                        <span class="book-option-meta">${chaptersCount} ch</span>
+                        <span class="book-option-meta">${escapeHtml(metaText)}</span>
                     </button>
                 `;
             })
@@ -531,17 +670,47 @@ export default async function renderReader(root, ctx, route) {
     }
 
     function renderChapterOptions() {
+        const offline = isDeviceOffline();
+        const cachedSet = getCachedChaptersForBook(book.id, translation.id);
+
+        if (chapterPanelHead) {
+            const summary = offline
+                ? `${cachedSet.size} of ${totalChapters} saved offline`
+                : cachedSet.size > 0
+                    ? `${totalChapters} chapters · ${cachedSet.size} saved`
+                    : `${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"}`;
+
+            chapterPanelHead.innerHTML = `
+                <strong>${escapeHtml(book.name)}</strong>
+                <span>${escapeHtml(summary)}</span>
+            `;
+        }
+
         const items = [];
 
         for (let num = 1; num <= totalChapters; num += 1) {
             const selected = num === chapter;
+            const cached = cachedSet.has(num);
+            const uncachedOffline = offline && !cached;
+            const classes = [
+                "chapter-option",
+                selected ? "is-selected" : "",
+                cached ? "is-cached" : "",
+                uncachedOffline ? "is-uncached-offline" : "",
+            ].filter(Boolean).join(" ");
+
+            const title = cached
+                ? `Chapter ${num} (saved offline)`
+                : (offline ? `Chapter ${num} (not saved offline)` : `Chapter ${num}`);
+
             items.push(`
                 <button
                     type="button"
-                    class="chapter-option${selected ? " is-selected" : ""}"
+                    class="${classes}"
                     role="option"
                     aria-selected="${selected ? "true" : "false"}"
                     data-chapter-num="${num}"
+                    title="${escapeHtml(title)}"
                 >${num}</button>
             `);
         }
@@ -611,7 +780,27 @@ export default async function renderReader(root, ctx, route) {
     }
 
     function renderTranslationOptions() {
-        const matches = translationsData.translations.filter(translationMatches);
+        const offline = isDeviceOffline();
+        const cachedStats = getCachedTranslationStats();
+
+        if (translationOfflineHint) {
+            translationOfflineHint.hidden = !offline;
+        }
+
+        const matches = translationsData.translations
+            .filter(translationMatches)
+            .slice()
+            .sort((a, b) => {
+                if (!offline) {
+                    return 0;
+                }
+                const aSaved = cachedStats.get(a.id) || 0;
+                const bSaved = cachedStats.get(b.id) || 0;
+                if (Boolean(aSaved) !== Boolean(bSaved)) {
+                    return bSaved - aSaved;
+                }
+                return 0;
+            });
 
         if (!matches.length) {
             translationOptions.innerHTML = '<p class="translation-empty">No translations match your search.</p>';
@@ -621,22 +810,30 @@ export default async function renderReader(root, ctx, route) {
         translationOptions.innerHTML = matches
             .map((item) => {
                 const selected = item.id === translation.id;
+                const savedChapters = cachedStats.get(item.id) || 0;
+                const uncachedOffline = offline && savedChapters === 0;
                 const nativeName = item.name && item.name !== item.englishName
                     ? ` · ${item.name}`
                     : "";
                 const language = item.languageEnglishName || item.languageName || item.language || "";
+                const badge = savedChapters > 0
+                    ? `<span class="cached-pill">${savedChapters} ${savedChapters === 1 ? "ch" : "ch"} saved</span>`
+                    : (offline ? '<span class="cached-pill is-online-only">Online only</span>' : "");
 
                 return `
                     <button
                         type="button"
-                        class="translation-option${selected ? " is-selected" : ""}"
+                        class="translation-option${selected ? " is-selected" : ""}${uncachedOffline ? " is-uncached-offline" : ""}"
                         role="option"
                         aria-selected="${selected ? "true" : "false"}"
                         data-translation="${escapeHtml(item.id)}"
                     >
                         <span class="translation-option-abbr">${escapeHtml(translationLabel(item))}</span>
                         <span class="translation-option-info">
-                            <strong>${escapeHtml(translationName(item))}</strong>
+                            <span class="translation-option-row">
+                                <strong>${escapeHtml(translationName(item))}</strong>
+                                ${badge}
+                            </span>
                             <span>${escapeHtml(language)}${escapeHtml(nativeName)}</span>
                         </span>
                     </button>
@@ -668,7 +865,7 @@ export default async function renderReader(root, ctx, route) {
         setSelectedTranslation(translationId);
         setTranslationPanelOpen(false);
 
-        if (ctx.sessionReady) {
+        if (canUseApi()) {
             savePreferences({ default_translation: translationId }).catch(() => {
                 /* The local selection still works for this visit. */
             });
@@ -776,15 +973,56 @@ export default async function renderReader(root, ctx, route) {
     };
 
     let data;
-    const marksPromise = ctx.sessionReady
-        ? loadChapterMarks(book.id, chapter, translation.id)
-        : Promise.resolve({ bookmarks: new Map(), highlights: new Map() });
+    let chapterMissingOffline = false;
+    const marksPromise = loadChapterMarks(book.id, chapter, translation.id);
 
     try {
-        data = await getChapter(book.id, chapter, translation.id, { signal: ctx.signal });
+        data = await getChapter(book.id, chapter, translation.id, {
+            signal: ctx.signal,
+            bookName: book.name,
+        });
     } catch (error) {
         if (ctx.signal.aborted || !ctx.isCurrent()) {
+            document.removeEventListener("click", onDocumentClick);
             return;
+        }
+
+        const offline = isDeviceOffline() || ["offline", "network", "timeout"].includes(error?.kind);
+
+        if (offline) {
+            chapterMissingOffline = true;
+            if (subtitle) {
+                subtitle.textContent = isDeviceOffline()
+                    ? `${translationName(translation)} (${translationLabel(translation)}) · Not saved offline`
+                    : `${translationName(translation)} (${translationLabel(translation)}) · Waiting to reconnect`;
+            }
+
+            content.innerHTML = renderReaderOfflineState({
+                title: isDeviceOffline()
+                    ? `${book.name} ${chapter} isn't saved offline yet`
+                    : `Unable to load ${book.name} ${chapter} right now`,
+                message: isDeviceOffline()
+                    ? "Connect to the internet to read this chapter. Any chapter you open is automatically saved on this device."
+                    : "Sheep's couldn't reach the server right now. This chapter will load automatically once reconnected.",
+                translationsById: translationsData.byId,
+                showRetry: !isDeviceOffline(),
+            });
+
+            content.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
+
+            const unsubMissing = subscribeConnectivity((info) => {
+                if (!ctx.isCurrent()) {
+                    return;
+                }
+                if (info.status === "online" && chapterMissingOffline) {
+                    ctx.refresh();
+                }
+            });
+
+            return () => {
+                unsubMissing();
+                document.removeEventListener("click", onDocumentClick);
+            };
         }
 
         if (subtitle) {
@@ -797,12 +1035,15 @@ export default async function renderReader(root, ctx, route) {
         );
 
         content.querySelector("[data-retry]")?.addEventListener("click", () => ctx.refresh());
-        return;
+        return () => {
+            document.removeEventListener("click", onDocumentClick);
+        };
     }
 
     const marks = await marksPromise;
 
     if (!ctx.isCurrent()) {
+        document.removeEventListener("click", onDocumentClick);
         return;
     }
 
@@ -819,12 +1060,23 @@ export default async function renderReader(root, ctx, route) {
         highlightChoice: "sage",
     };
 
+    const isOfflineCachedView = Boolean(data?._cacheMeta?.fromCache && !getConnectivity().isOnline);
+
     content.innerHTML = renderBlocks(blocks) + renderAttribution(translation);
     document.title = `${book.name} ${chapter} (${translationLabel(translation)}) | Sheep's`;
 
-    if (subtitle) {
-        subtitle.textContent = `${verses.length} verses · ${translationName(translation)} (${translationLabel(translation)}) · read slowly, reflect deeply.`;
+    function updateReaderSubtitle() {
+        if (!subtitle) {
+            return;
+        }
+        const suffix = isDeviceOffline() || isOfflineCachedView
+            ? " · Saved on device"
+            : " · read slowly, reflect deeply.";
+
+        subtitle.textContent = `${verses.length} verses · ${translationName(translation)} (${translationLabel(translation)})${suffix}`;
     }
+
+    updateReaderSubtitle();
 
     const highlightDialog = document.getElementById("highlight-dialog");
     const highlightForm = document.getElementById("highlight-form");
@@ -937,13 +1189,25 @@ export default async function renderReader(root, ctx, route) {
 
         highlightTitle.textContent = referenceFor(state.highlightTarget);
         highlightRemove.hidden = !existing;
-        setFormError(highlightError, "");
+        setFormError(
+            highlightError,
+            canUseApi()
+                ? ""
+                : "You're offline. Reconnect to save highlight changes to your library.",
+        );
+        highlightSave.disabled = !canUseApi();
+        highlightRemove.disabled = !canUseApi();
         updateColorSelection();
         openDialog(highlightDialog);
     }
 
     async function toggleBookmark() {
         if (state.selected === null) {
+            return;
+        }
+
+        if (!canUseApi()) {
+            toast("Connect to the internet to update bookmarks.", "info");
             return;
         }
 
@@ -957,6 +1221,9 @@ export default async function renderReader(root, ctx, route) {
             if (existing) {
                 await api.del(`/api/bookmarks/${existing.id}`);
                 state.bookmarks.delete(markKey);
+                updateCachedLibraryItem("bookmarks", (items) =>
+                    items.filter((item) => Number(item.id) !== Number(existing.id)),
+                );
                 toast("Bookmark removed.");
             } else {
                 const response = await api.post("/api/bookmarks/", {
@@ -966,13 +1233,20 @@ export default async function renderReader(root, ctx, route) {
                     verse_number: verse,
                 });
 
-                state.bookmarks.set(markKey, {
+                const record = {
                     id: response.bookmark_id,
                     translation_code: translation.id,
                     book_id: book.id,
                     chapter_number: chapter,
                     verse_number: verse,
-                });
+                    created_at: new Date().toISOString(),
+                };
+
+                state.bookmarks.set(markKey, record);
+                updateCachedLibraryItem("bookmarks", (items) => [
+                    record,
+                    ...items.filter((item) => Number(item.id) !== Number(record.id)),
+                ]);
 
                 toast("Verse bookmarked.", "success");
             }
@@ -980,7 +1254,10 @@ export default async function renderReader(root, ctx, route) {
             updateMark(verse);
             updateActionBar();
         } catch (error) {
-            toast(error.message || "Unable to update this bookmark.", "warning");
+            toast(
+                error.message || "Unable to update this bookmark right now.",
+                "info",
+            );
         } finally {
             setBusy(bookmarkButton, false);
             updateActionBar();
@@ -989,6 +1266,14 @@ export default async function renderReader(root, ctx, route) {
 
     async function saveHighlight() {
         if (state.highlightTarget === null) {
+            return;
+        }
+
+        if (!canUseApi()) {
+            setFormError(
+                highlightError,
+                "You're offline. Highlight changes aren't saved until you reconnect.",
+            );
             return;
         }
 
@@ -1006,6 +1291,9 @@ export default async function renderReader(root, ctx, route) {
             if (existing && existing.highlight_color !== color) {
                 await api.del(`/api/highlights/${existing.id}`);
                 state.highlights.delete(markKey);
+                updateCachedLibraryItem("highlights", (items) =>
+                    items.filter((item) => Number(item.id) !== Number(existing.id)),
+                );
                 removed = true;
                 updateMark(verse);
             }
@@ -1019,14 +1307,21 @@ export default async function renderReader(root, ctx, route) {
                     highlight_color: color,
                 });
 
-                state.highlights.set(markKey, {
+                const record = {
                     id: response.highlight_id,
                     translation_code: translation.id,
                     book_id: book.id,
                     chapter_number: chapter,
                     verse_number: verse,
                     highlight_color: color,
-                });
+                    created_at: new Date().toISOString(),
+                };
+
+                state.highlights.set(markKey, record);
+                updateCachedLibraryItem("highlights", (items) => [
+                    record,
+                    ...items.filter((item) => Number(item.id) !== Number(record.id)),
+                ]);
             }
 
             updateMark(verse);
@@ -1046,6 +1341,14 @@ export default async function renderReader(root, ctx, route) {
             return;
         }
 
+        if (!canUseApi()) {
+            setFormError(
+                highlightError,
+                "You're offline. Reconnect to remove this highlight.",
+            );
+            return;
+        }
+
         const verse = state.highlightTarget;
         const markKey = key(verse);
         const existing = state.highlights.get(markKey);
@@ -1060,6 +1363,9 @@ export default async function renderReader(root, ctx, route) {
         try {
             await api.del(`/api/highlights/${existing.id}`);
             state.highlights.delete(markKey);
+            updateCachedLibraryItem("highlights", (items) =>
+                items.filter((item) => Number(item.id) !== Number(existing.id)),
+            );
             updateMark(verse);
             updateActionBar();
             closeDialog(highlightDialog);
@@ -1178,23 +1484,86 @@ export default async function renderReader(root, ctx, route) {
 
     refreshMarks();
 
-    if (ctx.sessionReady) {
-        const recordKey = `${translation.id}.${book.id}.${chapter}`;
+    const recordKey = `${translation.id}.${book.id}.${chapter}`;
 
-        if (!recordedChapters.has(recordKey)) {
-            recordedChapters.add(recordKey);
+    function recordReadingIfConnected() {
+        if (!canUseApi() || recordedChapters.has(recordKey)) {
+            return;
+        }
 
-            api.post("/api/reading-history/", {
+        recordedChapters.add(recordKey);
+        api.post("/api/reading-history/", {
+            translation_code: translation.id,
+            book_id: book.id,
+            chapter_number: chapter,
+        }).then((res) => {
+            const entry = {
+                id: res?.history_id || Date.now(),
                 translation_code: translation.id,
                 book_id: book.id,
                 chapter_number: chapter,
-            }).catch(() => {
-                recordedChapters.delete(recordKey);
-            });
-        }
+                last_verse_number: null,
+                last_read_at: new Date().toISOString(),
+            };
+            updateCachedLibraryItem("reading_history", (items) => [
+                entry,
+                ...items.filter((item) => !(
+                    item.book_id === book.id
+                    && Number(item.chapter_number) === chapter
+                    && (item.translation_code || DEFAULT_TRANSLATION) === translation.id
+                )),
+            ]);
+        }).catch(() => {
+            recordedChapters.delete(recordKey);
+        });
     }
 
+    recordReadingIfConnected();
+
+    const unsubscribe = subscribeConnectivity(async (info) => {
+        if (!ctx.isCurrent()) {
+            return;
+        }
+
+        updateReaderSubtitle();
+
+        if (!bookPanel.hidden) {
+            renderBookOptions();
+        }
+        if (!chapterPanel.hidden) {
+            renderChapterOptions();
+        }
+        if (!translationPanel.hidden) {
+            renderTranslationOptions();
+        }
+
+        if (highlightDialog?.open) {
+            highlightSave.disabled = !info.canUseApi;
+            highlightRemove.disabled = !info.canUseApi;
+            if (info.canUseApi) {
+                setFormError(highlightError, "");
+            }
+        }
+
+        if (info.canUseApi) {
+            recordReadingIfConnected();
+            try {
+                const freshMarks = await loadChapterMarks(book.id, chapter, translation.id);
+                if (!ctx.isCurrent()) {
+                    return;
+                }
+                state.bookmarks = freshMarks.bookmarks;
+                state.highlights = freshMarks.highlights;
+                refreshMarks();
+                updateActionBar();
+            } catch (error) {
+                /* Keep existing marks on screen. */
+            }
+        }
+    });
+
     return () => {
+        unsubscribe();
         document.removeEventListener("keydown", onKeydown);
         document.removeEventListener("click", onDocumentClick);
         highlightForm.onsubmit = null;

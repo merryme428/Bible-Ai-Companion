@@ -3,16 +3,28 @@
 import {
     api,
     applyPreferences,
+    flushPendingPreferences,
     getPreferences,
     loadPreferences,
     savePreferences,
 } from "./api.js";
 import {
+    canUseApi,
+    checkConnectivity,
+    getConnectivity,
+    initConnectivityMonitor,
+    isDeviceOffline,
+    registerConnectivityProbe,
+    reportApiFailure,
+    setSessionReady,
+    subscribeConnectivity,
+} from "./connectivity.js";
+import {
     getBooks,
     getSelectedTranslation,
     getTranslations,
 } from "./data.js";
-import { errorView, loadingView, toast } from "./ui.js";
+import { errorView, loadingView } from "./ui.js";
 
 import renderHome from "./views/home.js";
 import renderDevotional from "./views/devotional.js";
@@ -47,7 +59,6 @@ const TITLES = {
     history: "Reading History | Sheep's",
 };
 
-const root = document.documentElement;
 const view = document.getElementById("view");
 const textSizeDock = document.getElementById("text-size-dock");
 const textSizeControl = document.querySelector("[data-text-size-control]");
@@ -101,6 +112,7 @@ let routeToken = 0;
 let currentCleanup = null;
 let currentController = null;
 let sessionReady = false;
+let sessionInitPromise = null;
 let navOpen = false;
 let navReturnFocus = null;
 
@@ -161,6 +173,18 @@ function documentTitle(route) {
     return TITLES[route.name] || TITLES.home;
 }
 
+async function waitForInitialSession() {
+    if (sessionInitPromise) {
+        try {
+            await sessionInitPromise;
+        } catch (error) {
+            /* Connectivity state already reflects the outcome. */
+        }
+    }
+
+    return sessionReady;
+}
+
 async function renderRoute() {
     routeToken += 1;
     const token = routeToken;
@@ -191,7 +215,14 @@ async function renderRoute() {
         refresh: renderRoute,
         isCurrent: () => token === routeToken,
         signal,
-        sessionReady,
+        get sessionReady() {
+            return sessionReady;
+        },
+        getConnectivity,
+        canUseApi,
+        isOffline: isDeviceOffline,
+        waitForSession: waitForInitialSession,
+        checkConnectivity,
         mountTextSizeControl,
         parkTextSizeControl,
         closeTextSizePanel,
@@ -426,27 +457,70 @@ function syncShellControls() {
     }
 }
 
-function updateConnectionStatus(error = null) {
+function updateConnectionStatus(info = getConnectivity()) {
     const dot = document.getElementById("status-dot");
     const text = document.getElementById("guest-status-text");
-    const pill = document.querySelector(".guest-status");
+    const pill = document.getElementById("connection-status") || document.querySelector(".guest-status");
 
-    if (!dot || !text) {
+    if (!dot || !text || !pill) {
         return;
     }
 
-    if (error) {
+    dot.classList.remove("is-offline", "is-limited", "is-checking");
+    pill.classList.remove("is-offline", "is-limited", "is-interactive");
+
+    if (info.status === "offline") {
         dot.classList.add("is-offline");
+        pill.classList.add("is-offline");
         text.textContent = "Offline";
-        pill?.setAttribute("title", "The API is unreachable. Bible reading still works when cached.");
-    } else {
-        dot.classList.remove("is-offline");
-        text.textContent = "Guest";
-        pill?.setAttribute(
+        pill.setAttribute(
             "title",
-            "Your library is saved to an anonymous session in this browser.",
+            "No internet connection. Saved Scripture, devotional, and library items remain available.",
         );
+        pill.setAttribute("aria-label", "Offline. Saved content remains available.");
+        return;
     }
+
+    if (info.status === "api-unavailable") {
+        dot.classList.add("is-limited");
+        if (info.checking) {
+            dot.classList.add("is-checking");
+        }
+        pill.classList.add("is-limited", "is-interactive");
+        text.textContent = info.checking ? "Connecting…" : "Reconnecting";
+
+        let reasonText = "Sheep's server is temporarily unreachable. Tap to retry.";
+        if (info.reason === "timeout") {
+            reasonText = "Sheep's server is responding slowly. Retrying automatically — tap to check now.";
+        } else if (info.reason === "cors") {
+            reasonText = "Cross-origin access to Sheep's API was blocked by the server.";
+        } else if (info.reason === "server-error") {
+            reasonText = "Sheep's server is temporarily unavailable. Retrying automatically.";
+        }
+
+        pill.setAttribute("title", reasonText);
+        pill.setAttribute("aria-label", `${text.textContent}. ${reasonText}`);
+        return;
+    }
+
+    if (info.status === "session-blocked") {
+        dot.classList.add("is-limited");
+        pill.classList.add("is-limited", "is-interactive");
+        text.textContent = "Local only";
+        pill.setAttribute(
+            "title",
+            "Cookies are blocked or not persisting, so cloud library sync is paused.",
+        );
+        pill.setAttribute("aria-label", "Local only. Cookies are blocked.");
+        return;
+    }
+
+    text.textContent = "Guest";
+    pill.setAttribute(
+        "title",
+        "Your library is saved to an anonymous session on this device.",
+    );
+    pill.setAttribute("aria-label", "Connected as guest.");
 }
 
 async function setTheme(theme) {
@@ -466,13 +540,10 @@ async function setTheme(theme) {
 
     syncShellControls();
 
-    if (sessionReady) {
-        try {
-            await savePreferences({ theme });
-        } catch (error) {
-            toast("Theme applied for now, but could not be saved.", "warning");
-        }
-    }
+    // Always persist locally; sync to server quietly when connected.
+    savePreferences({ theme }).catch(() => {
+        /* Local preference already applied; queued for later sync when offline. */
+    });
 }
 
 async function setFontSize(size) {
@@ -486,18 +557,21 @@ async function setFontSize(size) {
 
     syncShellControls();
 
-    if (sessionReady) {
-        try {
-            await savePreferences({ font_size: size });
-        } catch (error) {
-            toast("Text size applied for now, but could not be saved.", "warning");
-        }
-    }
+    savePreferences({ font_size: size }).catch(() => {
+        /* Local preference already applied; queued for later sync when offline. */
+    });
 }
 
 function bindShell() {
     syncResponsiveChrome();
     bindNavigationDrawer();
+
+    document.getElementById("connection-status")?.addEventListener("click", () => {
+        const info = getConnectivity();
+        if (info.status === "api-unavailable" || info.status === "session-blocked") {
+            checkConnectivity({ source: "status-pill", force: true });
+        }
+    });
 
     document.getElementById("theme-toggle")?.addEventListener("click", () => {
         const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
@@ -579,6 +653,121 @@ function bindShell() {
 }
 
 /* -------------------------------------------------------------------------
+ * Native shell (Capacitor Android)
+ * ---------------------------------------------------------------------- */
+
+function closeOpenOverlays() {
+    let closed = false;
+
+    document.querySelectorAll("dialog[open]").forEach((dialog) => {
+        dialog.close();
+        closed = true;
+    });
+
+    if (navOpen) {
+        setNavState(false, { returnFocus: true });
+        closed = true;
+    }
+
+    if (textSizePanel && !textSizePanel.hidden) {
+        closeTextSizePanel();
+        closed = true;
+    }
+
+    const aiDrawer = document.getElementById("ai-sidebar");
+    const aiBackdrop = document.getElementById("ai-drawer-backdrop");
+
+    if (
+        aiDrawer?.classList.contains("is-open")
+        || aiBackdrop?.classList.contains("is-open")
+    ) {
+        document.getElementById("ai-drawer-close")?.click();
+        closed = true;
+    }
+
+    return closed;
+}
+
+function handleNativeBack() {
+    if (closeOpenOverlays()) {
+        return "consumed";
+    }
+
+    if (parseRoute().name !== "home") {
+        window.history.back();
+        return "consumed";
+    }
+
+    return "exit";
+}
+
+async function handleNativeResume() {
+    if (isDeviceOffline()) {
+        updateConnectionStatus();
+        return;
+    }
+
+    if (!sessionReady || getConnectivity().status !== "online") {
+        await checkConnectivity({ source: "native-resume", force: true });
+    }
+}
+
+function initNativeShellIfAvailable() {
+    if (!window.Capacitor?.isNativePlatform?.()) {
+        return;
+    }
+
+    import("./native-shell.bundle.js")
+        .then(({ initNativeShell }) => initNativeShell({
+            onBack: handleNativeBack,
+            onResume: handleNativeResume,
+        }))
+        .catch((error) => console.error("Native shell failed to initialise.", error));
+}
+
+/* -------------------------------------------------------------------------
+ * Session bootstrap & recovery
+ * ---------------------------------------------------------------------- */
+
+async function establishSession({ force = false } = {}) {
+    if (isDeviceOffline()) {
+        sessionReady = false;
+        setSessionReady(false);
+        return false;
+    }
+
+    await api.ensureSession({ force });
+    sessionReady = true;
+
+    try {
+        await loadPreferences();
+        await flushPendingPreferences();
+    } catch (error) {
+        if (error?.status === 401) {
+            sessionReady = false;
+            setSessionReady(false);
+            reportApiFailure(error, { critical: true });
+            return false;
+        }
+
+        // Keep the locally saved theme/size from theme-init.js.
+        const current = getPreferences();
+        if (current) {
+            applyPreferences(current);
+        }
+    }
+
+    setSessionReady(true);
+
+    // Warm Bible metadata quietly once online; failures are non-fatal.
+    getTranslations()
+        .then(() => getBooks(getSelectedTranslation()))
+        .catch(() => {});
+
+    return true;
+}
+
+/* -------------------------------------------------------------------------
  * Boot
  * ---------------------------------------------------------------------- */
 
@@ -586,44 +775,47 @@ async function boot() {
     window.__sheepsBooted = true;
 
     try {
+        initConnectivityMonitor();
+
+        registerConnectivityProbe(async () => {
+            await api.probeHealth();
+            return establishSession({ force: true });
+        });
+
+        subscribeConnectivity((info) => {
+            sessionReady = Boolean(info.sessionReady && info.status === "online");
+            updateConnectionStatus(info);
+        });
+
         bindShell();
         syncShellControls();
+        updateConnectionStatus();
+        initNativeShellIfAvailable();
 
-        // Warm the Bible metadata in the background; the reader awaits it.
-        getTranslations()
-            .then(() => getBooks(getSelectedTranslation()))
-            .catch(() => {});
-
-        try {
-            await api.ensureSession();
-            sessionReady = true;
-            updateConnectionStatus();
-        } catch (error) {
-            sessionReady = false;
-            updateConnectionStatus(error);
-            toast("Library features are unavailable while the API is offline.", "warning");
-        }
-
-        if (sessionReady) {
-            try {
-                await loadPreferences();
-            } catch (error) {
-                if (error?.status === 401) {
+        if (!isDeviceOffline()) {
+            // Establish guest session without blocking initial homepage render
+            // if the backend is slow or unreachable.
+            sessionInitPromise = establishSession()
+                .catch(() => {
                     sessionReady = false;
-                    updateConnectionStatus(error);
-                    toast(
-                        "Browser cookies are blocked or not persisting, so guest library features are unavailable.",
-                        "warning",
-                    );
-                } else {
-                    // Keep the locally saved theme/size from theme-init.js.
-                    const current = getPreferences();
+                    return false;
+                })
+                .finally(() => {
+                    updateConnectionStatus();
+                });
 
-                    if (current) {
-                        applyPreferences(current);
-                    }
-                }
+            // For non-home routes on initial load, wait briefly for a fast
+            // session response so online website deep-links hydrate immediately,
+            // while never blocking offline/slow launches indefinitely.
+            if (parseRoute().name !== "home") {
+                await Promise.race([
+                    sessionInitPromise,
+                    new Promise((resolve) => setTimeout(resolve, 1800)),
+                ]);
             }
+        } else {
+            sessionReady = false;
+            updateConnectionStatus();
         }
 
         await renderRoute();
