@@ -1,4 +1,4 @@
-import { api, savePreferences } from "../api.js";
+import { api } from "../api.js";
 import {
     canUseApi,
     getConnectivity,
@@ -15,7 +15,6 @@ import {
     getBooks,
     getCachedBooksForTranslation,
     getCachedChaptersForBook,
-    getCachedTranslationStats,
     getChapter,
     getSelectedTranslation,
     getTranslations,
@@ -324,12 +323,8 @@ export default async function renderReader(root, ctx, route) {
         return;
     }
 
-    setSelectedTranslation(translation.id);
-
-    if (canUseApi()) {
-        savePreferences({ default_translation: translation.id }).catch(() => {
-            /* The local selection still works for this visit. */
-        });
+    if (!route.query.get("translation")) {
+        setSelectedTranslation(translation.id);
     }
 
     let booksData;
@@ -390,13 +385,6 @@ export default async function renderReader(root, ctx, route) {
 
     const previous = adjacentChapter(books, book.id, chapter, -1);
     const next = adjacentChapter(books, book.id, chapter, 1);
-
-    const languages = [...new Map(
-        translationsData.translations.map((item) => [
-            item.language || "",
-            item.languageEnglishName || item.languageName || item.language || "Unknown",
-        ]),
-    )].sort((a, b) => a[1].localeCompare(b[1]));
 
     const prevLabel = previous
         ? referenceLabel(booksData.byId, previous.bookId, previous.chapter)
@@ -495,64 +483,9 @@ export default async function renderReader(root, ctx, route) {
                             ></div>
                         </div>
                     </div>
-
-                    <div class="select-field translation-field">
-                        <span id="translation-field-label">Translation</span>
-                        <button
-                            type="button"
-                            class="translation-toggle"
-                            id="translation-toggle"
-                            aria-haspopup="listbox"
-                            aria-expanded="false"
-                            aria-labelledby="translation-field-label translation-toggle"
-                        >
-                            <span class="translation-toggle-main">${escapeHtml(translationLabel(translation))}</span>
-                            <span class="translation-toggle-name">${escapeHtml(translationName(translation))}</span>
-                            <span class="translation-toggle-caret" aria-hidden="true">${iconSvg("chevronDown", { size: 15 })}</span>
-                        </button>
-
-                        <div class="picker-panel translation-panel" id="translation-panel" hidden>
-                            <div class="picker-panel-head">
-                                <strong>Bible Version</strong>
-                                <button type="button" class="picker-sheet-close" data-close-picker aria-label="Close translation picker">${iconSvg("x", { size: 16 })}</button>
-                            </div>
-                            <p class="picker-offline-hint" id="translation-offline-hint" hidden>
-                                Only translations with saved chapters are available offline.
-                            </p>
-
-                            <label class="translation-search-field search-input-wrap">
-                                <span class="visually-hidden">Search translations</span>
-                                ${iconSvg("search", { size: 15, className: "search-input-icon" })}
-                                <input
-                                    type="search"
-                                    id="translation-search"
-                                    placeholder="Search by name or language…"
-                                    autocomplete="off"
-                                >
-                            </label>
-
-                            <label class="translation-language-field">
-                                <span class="visually-hidden">Filter by language</span>
-                                <select id="translation-language">
-                                    <option value="">All languages</option>
-                                    ${languages.map(([code, label]) => (
-                                        `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
-                                    )).join("")}
-                                </select>
-                            </label>
-
-                            <div
-                                class="translation-options"
-                                id="translation-options"
-                                role="listbox"
-                                aria-label="Bible translations"
-                            ></div>
-                        </div>
-                    </div>
                 </div>
 
                 <div class="reader-pager">
-                    <div class="text-size-slot" data-text-size-slot></div>
                     <div class="reader-pager-nav">
                         <button
                             type="button"
@@ -609,8 +542,6 @@ export default async function renderReader(root, ctx, route) {
         </div>
     `;
 
-    ctx.mountTextSizeControl?.(root.querySelector("[data-text-size-slot]"));
-
     const content = document.getElementById("reader-content");
     const subtitle = document.getElementById("reader-subtitle");
     const actions = document.getElementById("verse-actions");
@@ -633,19 +564,7 @@ export default async function renderReader(root, ctx, route) {
     const chapterOptionsGrid = document.getElementById("chapter-options");
     const prevButton = document.getElementById("reader-prev");
     const nextButton = document.getElementById("reader-next");
-
-    const translationToggle = document.getElementById("translation-toggle");
-    const translationPanel = document.getElementById("translation-panel");
-    const translationOfflineHint = document.getElementById("translation-offline-hint");
-    const translationSearch = document.getElementById("translation-search");
-    const translationLanguage = document.getElementById("translation-language");
-    const translationOptions = document.getElementById("translation-options");
     const pickerBackdrop = document.getElementById("reader-picker-backdrop");
-
-    const translationFilter = {
-        search: "",
-        language: "",
-    };
 
     let bookQuery = "";
 
@@ -653,7 +572,7 @@ export default async function renderReader(root, ctx, route) {
         if (!pickerBackdrop) {
             return;
         }
-        const anyOpen = !bookPanel.hidden || !chapterPanel.hidden || !translationPanel.hidden;
+        const anyOpen = !bookPanel.hidden || !chapterPanel.hidden;
         pickerBackdrop.hidden = !anyOpen;
     }
 
@@ -666,11 +585,6 @@ export default async function renderReader(root, ctx, route) {
         if (except !== "chapter" && chapterPanel && !chapterPanel.hidden) {
             chapterPanel.hidden = true;
             chapterToggle?.setAttribute("aria-expanded", "false");
-        }
-
-        if (except !== "translation" && translationPanel && !translationPanel.hidden) {
-            translationPanel.hidden = true;
-            translationToggle?.setAttribute("aria-expanded", "false");
         }
 
         syncPickerBackdrop();
@@ -822,139 +736,6 @@ export default async function renderReader(root, ctx, route) {
         }
     }
 
-    function translationMatches(item) {
-        if (translationFilter.language && item.language !== translationFilter.language) {
-            return false;
-        }
-
-        const query = translationFilter.search.trim().toLowerCase();
-
-        if (!query) {
-            return true;
-        }
-
-        return [
-            item.name,
-            item.englishName,
-            item.fullName,
-            item.shortName,
-            item.abbreviation,
-            item.id,
-            item.language,
-            item.languageName,
-            item.languageEnglishName,
-        ].some((value) => String(value || "").toLowerCase().includes(query));
-    }
-
-    function renderTranslationOptions() {
-        const offline = isDeviceOffline();
-        const cachedStats = getCachedTranslationStats();
-
-        if (translationOfflineHint) {
-            translationOfflineHint.hidden = !offline;
-            if (offline) {
-                translationOfflineHint.textContent = isOfflineKjvEnabled()
-                    ? "KJV (all 66 books) is available offline. Other translations require saved chapters or an internet connection."
-                    : "Only translations with saved chapters are available offline.";
-            }
-        }
-
-        const matches = translationsData.translations
-            .filter(translationMatches)
-            .slice()
-            .sort((a, b) => {
-                const aBundled = isTranslationBundledOffline(a.id) ? 1 : 0;
-                const bBundled = isTranslationBundledOffline(b.id) ? 1 : 0;
-                if (offline && aBundled !== bBundled) {
-                    return bBundled - aBundled;
-                }
-                if (!offline) {
-                    return 0;
-                }
-                const aSaved = cachedStats.get(a.id) || 0;
-                const bSaved = cachedStats.get(b.id) || 0;
-                if (Boolean(aSaved) !== Boolean(bSaved)) {
-                    return bSaved - aSaved;
-                }
-                return 0;
-            });
-
-        if (!matches.length) {
-            translationOptions.innerHTML = '<p class="translation-empty">No translations match your search.</p>';
-            return;
-        }
-
-        translationOptions.innerHTML = matches
-            .map((item) => {
-                const selected = item.id === translation.id;
-                const bundled = isTranslationBundledOffline(item.id);
-                const savedChapters = cachedStats.get(item.id) || 0;
-                const uncachedOffline = offline && !bundled && savedChapters === 0;
-                const nativeName = item.name && item.name !== item.englishName
-                    ? ` · ${item.name}`
-                    : "";
-                const language = item.languageEnglishName || item.languageName || item.language || "";
-                const badge = bundled
-                    ? '<span class="cached-pill">Offline · 66 books</span>'
-                    : (savedChapters > 0
-                        ? `<span class="cached-pill">${savedChapters} ch saved</span>`
-                        : (offline ? '<span class="cached-pill is-online-only">Online only</span>' : ""));
-
-                return `
-                    <button
-                        type="button"
-                        class="translation-option${selected ? " is-selected" : ""}${uncachedOffline ? " is-uncached-offline" : ""}"
-                        role="option"
-                        aria-selected="${selected ? "true" : "false"}"
-                        data-translation="${escapeHtml(item.id)}"
-                    >
-                        <span class="translation-option-abbr">${escapeHtml(translationLabel(item))}</span>
-                        <span class="translation-option-info">
-                            <span class="translation-option-row">
-                                <strong>${escapeHtml(translationName(item))}</strong>
-                                ${badge}
-                            </span>
-                            <span>${escapeHtml(language)}${escapeHtml(nativeName)}</span>
-                        </span>
-                    </button>
-                `;
-            })
-            .join("");
-    }
-
-    function setTranslationPanelOpen(open) {
-        if (open) {
-            closeReaderPanels("translation");
-            ctx.closeTextSizePanel?.();
-        }
-
-        translationPanel.hidden = !open;
-        translationToggle.setAttribute("aria-expanded", String(open));
-        syncPickerBackdrop();
-
-        if (open) {
-            renderTranslationOptions();
-            translationSearch.focus();
-        }
-    }
-
-    function selectTranslation(translationId) {
-        if (!translationsData.byId[translationId]) {
-            return;
-        }
-
-        setSelectedTranslation(translationId);
-        setTranslationPanelOpen(false);
-
-        if (canUseApi()) {
-            savePreferences({ default_translation: translationId }).catch(() => {
-                /* The local selection still works for this visit. */
-            });
-        }
-
-        ctx.navigate(readHref(book.id, chapter, translationId));
-    }
-
     bookToggle.onclick = () => {
         setBookPanelOpen(bookPanel.hidden);
     };
@@ -992,28 +773,6 @@ export default async function renderReader(root, ctx, route) {
         }
     });
 
-    translationToggle.onclick = () => {
-        setTranslationPanelOpen(translationPanel.hidden);
-    };
-
-    translationSearch.addEventListener("input", () => {
-        translationFilter.search = translationSearch.value;
-        renderTranslationOptions();
-    });
-
-    translationLanguage.addEventListener("change", () => {
-        translationFilter.language = translationLanguage.value;
-        renderTranslationOptions();
-    });
-
-    translationOptions.addEventListener("click", (event) => {
-        const option = event.target.closest("[data-translation]");
-
-        if (option) {
-            selectTranslation(option.dataset.translation);
-        }
-    });
-
     const onDocumentClick = (event) => {
         if (event.target.closest("[data-close-picker]") || event.target === pickerBackdrop) {
             closeReaderPanels();
@@ -1026,13 +785,6 @@ export default async function renderReader(root, ctx, route) {
 
         if (!chapterPanel.hidden && !event.target.closest(".chapter-field")) {
             setChapterPanelOpen(false);
-        }
-
-        if (
-            !translationPanel.hidden
-            && !event.target.closest(".translation-field")
-        ) {
-            setTranslationPanelOpen(false);
         }
     };
 
@@ -1599,11 +1351,6 @@ export default async function renderReader(root, ctx, route) {
                 setChapterPanelOpen(false);
                 chapterToggle.focus();
             }
-
-            if (!translationPanel.hidden) {
-                setTranslationPanelOpen(false);
-                translationToggle.focus();
-            }
         }
     };
 
@@ -1660,9 +1407,6 @@ export default async function renderReader(root, ctx, route) {
         if (!chapterPanel.hidden) {
             renderChapterOptions();
         }
-        if (!translationPanel.hidden) {
-            renderTranslationOptions();
-        }
 
         if (highlightDialog?.open) {
             highlightSave.disabled = !info.canUseApi;
@@ -1679,19 +1423,6 @@ export default async function renderReader(root, ctx, route) {
                         return;
                     }
                     translationsData = fresh;
-                    const refreshedLanguages = [...new Map(
-                        translationsData.translations.map((item) => [
-                            item.language || "",
-                            item.languageEnglishName || item.languageName || item.language || "Unknown",
-                        ]),
-                    )].sort((a, b) => a[1].localeCompare(b[1]));
-                    translationLanguage.innerHTML = '<option value="">All languages</option>'
-                        + refreshedLanguages.map(([code, label]) => (
-                            `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
-                        )).join("");
-                    if (!translationPanel.hidden) {
-                        renderTranslationOptions();
-                    }
                 })
                 .catch(() => {});
         }

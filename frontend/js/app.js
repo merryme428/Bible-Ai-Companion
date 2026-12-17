@@ -878,6 +878,19 @@ function bindShell() {
             document.documentElement.dataset.fontSize = prefs.font_size;
         }
 
+        if (prefs.default_translation) {
+            const previousTranslation = getSelectedTranslation();
+            setSelectedTranslation(prefs.default_translation);
+            const activeRoute = parseRoute();
+            if (
+                activeRoute.name === "read"
+                && !activeRoute.query.get("translation")
+                && previousTranslation !== prefs.default_translation
+            ) {
+                renderRoute();
+            }
+        }
+
         syncShellControls();
     });
 
