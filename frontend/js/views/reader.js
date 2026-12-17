@@ -29,6 +29,7 @@ import {
     verseKey,
 } from "../data.js";
 import { openNoteDialog } from "../note-dialog.js";
+import { iconSvg } from "../icons.js";
 import {
     readCachedLibrary,
     updateCachedLibraryItem,
@@ -167,13 +168,13 @@ function renderBlocks(blocks) {
                     <div class="verse" data-verse="${block.number}">
                         <span class="verse-num" aria-hidden="true">${block.number}</span>
                         <span class="verse-text">${escapeHtml(block.text)}</span>
-                        <span class="verse-mark" aria-hidden="true" hidden>♥</span>
+                        <span class="verse-mark" aria-hidden="true" hidden>${iconSvg("bookmarkFilled", { size: 14 })}</span>
                         <button
                             class="verse-action"
                             type="button"
                             data-verse="${block.number}"
                             aria-label="Open actions for verse ${block.number}"
-                        >⋯</button>
+                        >${iconSvg("moreHorizontal", { size: 16 })}</button>
                     </div>
                 `;
             }
@@ -250,7 +251,7 @@ function renderReaderOfflineState({
 }) {
     return `
         <div class="reader-offline-card" role="status">
-            <div class="reader-offline-icon" aria-hidden="true">▤</div>
+            <div class="reader-offline-icon" aria-hidden="true">${iconSvg("bookOpen", { size: 22 })}</div>
             <h3>${escapeHtml(title)}</h3>
             <p>${escapeHtml(message)}</p>
             ${
@@ -397,171 +398,195 @@ export default async function renderReader(root, ctx, route) {
         ]),
     )].sort((a, b) => a[1].localeCompare(b[1]));
 
+    const prevLabel = previous
+        ? referenceLabel(booksData.byId, previous.bookId, previous.chapter)
+        : "";
+    const nextLabel = next
+        ? referenceLabel(booksData.byId, next.bookId, next.chapter)
+        : "";
+
     root.innerHTML = `
-        <header class="view-head">
-            <div>
-                <span class="eyebrow">SCRIPTURE · ${escapeHtml(translationLabel(translation))}</span>
-                <h1><span class="accent">${escapeHtml(book.name)}</span> ${chapter}</h1>
-                <p class="view-sub" id="reader-subtitle">Opening the chapter…</p>
-            </div>
-
-            <div class="view-actions">
-                <a class="button button-ghost" href="#/ai?draft=${encodeURIComponent(
-                    `Help me understand ${book.name} ${chapter} as a whole.`,
-                )}">
-                    ✧ Ask AI about this chapter
-                </a>
-            </div>
-        </header>
-
-        <div class="reader-toolbar">
-            <div class="reader-selects">
-                <div class="select-field book-field">
-                    <label for="reader-book" id="book-field-label">Book</label>
-                    <select id="reader-book" class="native-select-desktop">${bookOptions(books, book.id)}</select>
-                    <button
-                        type="button"
-                        class="picker-toggle mobile-picker-toggle"
-                        id="book-toggle"
-                        aria-haspopup="listbox"
-                        aria-expanded="false"
-                        aria-labelledby="book-field-label book-toggle"
-                    >
-                        <span class="picker-toggle-label">${escapeHtml(book.name)}</span>
-                        <span class="translation-toggle-caret" aria-hidden="true">▾</span>
-                    </button>
-
-                    <div class="picker-panel book-panel" id="book-panel" hidden>
-                        <label class="translation-search-field">
-                            <span class="visually-hidden">Search Bible books</span>
-                            <input
-                                type="search"
-                                id="book-search"
-                                placeholder="Search books…"
-                                autocomplete="off"
-                            >
-                        </label>
-
-                        <div
-                            class="translation-options picker-options"
-                            id="book-options"
-                            role="listbox"
-                            aria-label="Bible books"
-                        ></div>
-                    </div>
+        <div class="reader-shell">
+            <header class="view-head reader-view-head">
+                <div>
+                    <span class="eyebrow">SCRIPTURE · ${escapeHtml(translationLabel(translation))}</span>
+                    <h1><span class="accent">${escapeHtml(book.name)}</span> ${chapter}</h1>
+                    <p class="view-sub" id="reader-subtitle">Opening the chapter…</p>
                 </div>
 
-                <div class="select-field chapter-field">
-                    <label for="reader-chapter" id="chapter-field-label">Chapter</label>
-                    <select id="reader-chapter" class="native-select-desktop">${chapterOptions(book, chapter)}</select>
-                    <button
-                        type="button"
-                        class="picker-toggle mobile-picker-toggle"
-                        id="chapter-toggle"
-                        aria-haspopup="listbox"
-                        aria-expanded="false"
-                        aria-labelledby="chapter-field-label chapter-toggle"
-                    >
-                        <span class="picker-toggle-label">${chapter}</span>
-                        <span class="translation-toggle-caret" aria-hidden="true">▾</span>
-                    </button>
+                <div class="view-actions">
+                    <a class="button button-ghost" href="#/ai?draft=${encodeURIComponent(
+                        `Help me understand ${book.name} ${chapter} as a whole.`,
+                    )}">
+                        ${iconSvg("sparkles", { size: 15 })}
+                        <span>Ask AI about chapter</span>
+                    </a>
+                </div>
+            </header>
 
-                    <div class="picker-panel chapter-panel" id="chapter-panel" hidden>
-                        <div class="picker-panel-head" id="chapter-panel-head">
-                            <strong>${escapeHtml(book.name)}</strong>
-                            <span>${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"}</span>
+            <div class="reader-toolbar">
+                <div class="reader-selects">
+                    <div class="select-field book-field">
+                        <label for="book-toggle" id="book-field-label">Book</label>
+                        <select id="reader-book" class="visually-hidden-select" tabindex="-1" aria-hidden="true">${bookOptions(books, book.id)}</select>
+                        <button
+                            type="button"
+                            class="picker-toggle"
+                            id="book-toggle"
+                            aria-haspopup="listbox"
+                            aria-expanded="false"
+                            aria-labelledby="book-field-label book-toggle"
+                        >
+                            <span class="picker-toggle-label">${escapeHtml(book.name)}</span>
+                            <span class="translation-toggle-caret" aria-hidden="true">${iconSvg("chevronDown", { size: 15 })}</span>
+                        </button>
+
+                        <div class="picker-panel book-panel" id="book-panel" hidden>
+                            <div class="picker-panel-head">
+                                <strong>Choose Book</strong>
+                                <button type="button" class="picker-sheet-close" data-close-picker aria-label="Close book picker">${iconSvg("x", { size: 16 })}</button>
+                            </div>
+                            <label class="translation-search-field search-input-wrap">
+                                <span class="visually-hidden">Search Bible books</span>
+                                ${iconSvg("search", { size: 15, className: "search-input-icon" })}
+                                <input
+                                    type="search"
+                                    id="book-search"
+                                    placeholder="Search 66 books…"
+                                    autocomplete="off"
+                                >
+                            </label>
+
+                            <div
+                                class="translation-options picker-options"
+                                id="book-options"
+                                role="listbox"
+                                aria-label="Bible books"
+                            ></div>
                         </div>
+                    </div>
 
-                        <div
-                            class="chapter-grid"
-                            id="chapter-options"
-                            role="listbox"
-                            aria-label="Chapters in ${escapeHtml(book.name)}"
-                        ></div>
+                    <div class="select-field chapter-field">
+                        <label for="chapter-toggle" id="chapter-field-label">Chapter</label>
+                        <select id="reader-chapter" class="visually-hidden-select" tabindex="-1" aria-hidden="true">${chapterOptions(book, chapter)}</select>
+                        <button
+                            type="button"
+                            class="picker-toggle"
+                            id="chapter-toggle"
+                            aria-haspopup="listbox"
+                            aria-expanded="false"
+                            aria-labelledby="chapter-field-label chapter-toggle"
+                        >
+                            <span class="picker-toggle-label">Ch. ${chapter}</span>
+                            <span class="translation-toggle-caret" aria-hidden="true">${iconSvg("chevronDown", { size: 15 })}</span>
+                        </button>
+
+                        <div class="picker-panel chapter-panel" id="chapter-panel" hidden>
+                            <div class="picker-panel-head" id="chapter-panel-head">
+                                <strong>${escapeHtml(book.name)}</strong>
+                                <span>${totalChapters} ${totalChapters === 1 ? "chapter" : "chapters"}</span>
+                            </div>
+
+                            <div
+                                class="chapter-grid"
+                                id="chapter-options"
+                                role="listbox"
+                                aria-label="Chapters in ${escapeHtml(book.name)}"
+                            ></div>
+                        </div>
+                    </div>
+
+                    <div class="select-field translation-field">
+                        <span id="translation-field-label">Translation</span>
+                        <button
+                            type="button"
+                            class="translation-toggle"
+                            id="translation-toggle"
+                            aria-haspopup="listbox"
+                            aria-expanded="false"
+                            aria-labelledby="translation-field-label translation-toggle"
+                        >
+                            <span class="translation-toggle-main">${escapeHtml(translationLabel(translation))}</span>
+                            <span class="translation-toggle-name">${escapeHtml(translationName(translation))}</span>
+                            <span class="translation-toggle-caret" aria-hidden="true">${iconSvg("chevronDown", { size: 15 })}</span>
+                        </button>
+
+                        <div class="picker-panel translation-panel" id="translation-panel" hidden>
+                            <div class="picker-panel-head">
+                                <strong>Bible Version</strong>
+                                <button type="button" class="picker-sheet-close" data-close-picker aria-label="Close translation picker">${iconSvg("x", { size: 16 })}</button>
+                            </div>
+                            <p class="picker-offline-hint" id="translation-offline-hint" hidden>
+                                Only translations with saved chapters are available offline.
+                            </p>
+
+                            <label class="translation-search-field search-input-wrap">
+                                <span class="visually-hidden">Search translations</span>
+                                ${iconSvg("search", { size: 15, className: "search-input-icon" })}
+                                <input
+                                    type="search"
+                                    id="translation-search"
+                                    placeholder="Search by name or language…"
+                                    autocomplete="off"
+                                >
+                            </label>
+
+                            <label class="translation-language-field">
+                                <span class="visually-hidden">Filter by language</span>
+                                <select id="translation-language">
+                                    <option value="">All languages</option>
+                                    ${languages.map(([code, label]) => (
+                                        `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
+                                    )).join("")}
+                                </select>
+                            </label>
+
+                            <div
+                                class="translation-options"
+                                id="translation-options"
+                                role="listbox"
+                                aria-label="Bible translations"
+                            ></div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="select-field translation-field">
-                    <span id="translation-field-label">Translation</span>
-                    <button
-                        type="button"
-                        class="translation-toggle"
-                        id="translation-toggle"
-                        aria-haspopup="listbox"
-                        aria-expanded="false"
-                        aria-labelledby="translation-field-label translation-toggle"
-                    >
-                        <span class="translation-toggle-main">${escapeHtml(translationLabel(translation))}</span>
-                        <span class="translation-toggle-name">${escapeHtml(translationName(translation))}</span>
-                        <span class="translation-toggle-caret" aria-hidden="true">▾</span>
-                    </button>
-
-                    <div class="translation-panel" id="translation-panel" hidden>
-                        <p class="picker-offline-hint" id="translation-offline-hint" hidden>
-                            Only translations with saved chapters are available offline.
-                        </p>
-
-                        <label class="translation-search-field">
-                            <span class="visually-hidden">Search translations</span>
-                            <input
-                                type="search"
-                                id="translation-search"
-                                placeholder="Search by name or language…"
-                                autocomplete="off"
-                            >
-                        </label>
-
-                        <label class="translation-language-field">
-                            <span class="visually-hidden">Filter by language</span>
-                            <select id="translation-language">
-                                <option value="">All languages</option>
-                                ${languages.map(([code, label]) => (
-                                    `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
-                                )).join("")}
-                            </select>
-                        </label>
-
-                        <div
-                            class="translation-options"
-                            id="translation-options"
-                            role="listbox"
-                            aria-label="Bible translations"
-                        ></div>
+                <div class="reader-pager">
+                    <div class="text-size-slot" data-text-size-slot></div>
+                    <div class="reader-pager-nav">
+                        <button
+                            type="button"
+                            class="icon-button"
+                            id="reader-prev"
+                            aria-label="Previous chapter"
+                            title="${prevLabel ? `Previous: ${escapeHtml(prevLabel)}` : "Previous chapter"}"
+                            ${previous ? "" : "disabled"}
+                        >${iconSvg("chevronLeft", { size: 17 })}</button>
+                        <button
+                            type="button"
+                            class="icon-button"
+                            id="reader-next"
+                            aria-label="Next chapter"
+                            title="${nextLabel ? `Next: ${escapeHtml(nextLabel)}` : "Next chapter"}"
+                            ${next ? "" : "disabled"}
+                        >${iconSvg("chevronRight", { size: 17 })}</button>
                     </div>
                 </div>
             </div>
 
-            <div class="reader-pager">
-                <div class="text-size-slot" data-text-size-slot></div>
-                <button
-                    type="button"
-                    class="icon-button"
-                    id="reader-prev"
-                    aria-label="Previous chapter"
-                    title="Previous chapter"
-                    ${previous ? "" : "disabled"}
-                >←</button>
-                <button
-                    type="button"
-                    class="icon-button"
-                    id="reader-next"
-                    aria-label="Next chapter"
-                    title="Next chapter"
-                    ${next ? "" : "disabled"}
-                >→</button>
-            </div>
+            <p class="reader-hint" id="reader-hint">
+                Tap any verse to bookmark, highlight, take a note, or ask Sheep's about it.
+            </p>
+
+            <section class="reader-card" id="reader-content" aria-live="polite">
+                <div class="view-loading" role="status">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Loading ${escapeHtml(book.name)} ${chapter}…</span>
+                </div>
+            </section>
         </div>
 
-        <p class="reader-hint" id="reader-hint">
-            Select any verse to bookmark it, highlight it, write a note, or ask Sheep's about it.
-        </p>
-
-        <section class="reader-card" id="reader-content" aria-live="polite">
-            <div class="view-loading" role="status">
-                <span class="spinner" aria-hidden="true"></span>
-                <span>Loading ${escapeHtml(book.name)} ${chapter}…</span>
-            </div>
-        </section>
+        <div class="picker-backdrop" id="reader-picker-backdrop" hidden></div>
 
         <div class="verse-actions" id="verse-actions" hidden>
             <div class="verse-actions-ref">
@@ -570,16 +595,16 @@ export default async function renderReader(root, ctx, route) {
             </div>
 
             <div class="verse-actions-buttons">
-                <button type="button" class="button button-ghost" id="verse-bookmark">♡ Bookmark</button>
-                <button type="button" class="button button-ghost" id="verse-highlight">✎ Highlight</button>
-                <button type="button" class="button button-ghost" id="verse-note">▧ Note</button>
-                <button type="button" class="button button-ghost" id="verse-ai">✧ Ask AI</button>
+                <button type="button" class="button button-ghost" id="verse-bookmark">${iconSvg("bookmark", { size: 15 })}<span>Bookmark</span></button>
+                <button type="button" class="button button-ghost" id="verse-highlight">${iconSvg("highlighter", { size: 15 })}<span>Highlight</span></button>
+                <button type="button" class="button button-ghost" id="verse-note">${iconSvg("notebook", { size: 15 })}<span>Note</span></button>
+                <button type="button" class="button button-primary" id="verse-ai">${iconSvg("sparkles", { size: 15 })}<span>Ask AI</span></button>
                 <button
                     type="button"
                     class="icon-button"
                     id="verse-close"
                     aria-label="Close verse actions"
-                >✕</button>
+                >${iconSvg("x", { size: 16 })}</button>
             </div>
         </div>
     `;
@@ -615,6 +640,7 @@ export default async function renderReader(root, ctx, route) {
     const translationSearch = document.getElementById("translation-search");
     const translationLanguage = document.getElementById("translation-language");
     const translationOptions = document.getElementById("translation-options");
+    const pickerBackdrop = document.getElementById("reader-picker-backdrop");
 
     const translationFilter = {
         search: "",
@@ -622,6 +648,14 @@ export default async function renderReader(root, ctx, route) {
     };
 
     let bookQuery = "";
+
+    function syncPickerBackdrop() {
+        if (!pickerBackdrop) {
+            return;
+        }
+        const anyOpen = !bookPanel.hidden || !chapterPanel.hidden || !translationPanel.hidden;
+        pickerBackdrop.hidden = !anyOpen;
+    }
 
     function closeReaderPanels(except = null) {
         if (except !== "book" && bookPanel && !bookPanel.hidden) {
@@ -638,6 +672,8 @@ export default async function renderReader(root, ctx, route) {
             translationPanel.hidden = true;
             translationToggle?.setAttribute("aria-expanded", "false");
         }
+
+        syncPickerBackdrop();
     }
 
     function renderBookOptions() {
@@ -705,8 +741,11 @@ export default async function renderReader(root, ctx, route) {
             }
 
             chapterPanelHead.innerHTML = `
-                <strong>${escapeHtml(book.name)}</strong>
-                <span>${escapeHtml(summary)}</span>
+                <div>
+                    <strong>${escapeHtml(book.name)}</strong>
+                    <span class="picker-panel-sub">${escapeHtml(summary)}</span>
+                </div>
+                <button type="button" class="picker-sheet-close" data-close-picker aria-label="Close chapter picker">${iconSvg("x", { size: 16 })}</button>
             `;
         }
 
@@ -752,6 +791,7 @@ export default async function renderReader(root, ctx, route) {
 
         bookPanel.hidden = !open;
         bookToggle.setAttribute("aria-expanded", String(open));
+        syncPickerBackdrop();
 
         if (open) {
             bookQuery = "";
@@ -772,6 +812,7 @@ export default async function renderReader(root, ctx, route) {
 
         chapterPanel.hidden = !open;
         chapterToggle.setAttribute("aria-expanded", String(open));
+        syncPickerBackdrop();
 
         if (open) {
             renderChapterOptions();
@@ -889,6 +930,7 @@ export default async function renderReader(root, ctx, route) {
 
         translationPanel.hidden = !open;
         translationToggle.setAttribute("aria-expanded", String(open));
+        syncPickerBackdrop();
 
         if (open) {
             renderTranslationOptions();
@@ -973,6 +1015,11 @@ export default async function renderReader(root, ctx, route) {
     });
 
     const onDocumentClick = (event) => {
+        if (event.target.closest("[data-close-picker]") || event.target === pickerBackdrop) {
+            closeReaderPanels();
+            return;
+        }
+
         if (!bookPanel.hidden && !event.target.closest(".book-field")) {
             setBookPanelOpen(false);
         }
@@ -1102,7 +1149,32 @@ export default async function renderReader(root, ctx, route) {
     const isOfflineCachedView = Boolean(data?._cacheMeta?.fromCache && !getConnectivity().isOnline);
     const isBundledOfflineView = Boolean(data?._cacheMeta?.bundledOffline);
 
-    content.innerHTML = renderBlocks(blocks) + renderAttribution(translation);
+    const bottomNavMarkup = `
+        <nav class="reader-bottom-nav" aria-label="Chapter navigation">
+            ${
+                previous
+                    ? `
+                        <a class="reader-nav-card reader-nav-prev" href="${readHref(previous.bookId, previous.chapter, translation.id)}">
+                            <span class="reader-nav-dir">${iconSvg("arrowLeft", { size: 15 })} Previous</span>
+                            <strong>${escapeHtml(prevLabel)}</strong>
+                        </a>
+                    `
+                    : '<span></span>'
+            }
+            ${
+                next
+                    ? `
+                        <a class="reader-nav-card reader-nav-next" href="${readHref(next.bookId, next.chapter, translation.id)}">
+                            <span class="reader-nav-dir">Next ${iconSvg("arrowRight", { size: 15 })}</span>
+                            <strong>${escapeHtml(nextLabel)}</strong>
+                        </a>
+                    `
+                    : '<span></span>'
+            }
+        </nav>
+    `;
+
+    content.innerHTML = renderBlocks(blocks) + bottomNavMarkup + renderAttribution(translation);
     document.title = `${book.name} ${chapter} (${translationLabel(translation)}) | Sheep's`;
 
     function updateReaderSubtitle() {
@@ -1178,10 +1250,16 @@ export default async function renderReader(root, ctx, route) {
 
         actionsReference.textContent = referenceFor(state.selected);
 
-        bookmarkButton.textContent = bookmarked ? "♥ Bookmarked" : "♡ Bookmark";
+        bookmarkButton.innerHTML = bookmarked
+            ? `${iconSvg("bookmarkFilled", { size: 15 })}<span>Bookmarked</span>`
+            : `${iconSvg("bookmark", { size: 15 })}<span>Bookmark</span>`;
+        bookmarkButton.classList.toggle("is-active-action", bookmarked);
         bookmarkButton.setAttribute("aria-pressed", String(bookmarked));
 
-        highlightButton.textContent = highlighted ? "✎ Highlighted" : "✎ Highlight";
+        highlightButton.innerHTML = highlighted
+            ? `${iconSvg("highlighter", { size: 15 })}<span>Highlighted</span>`
+            : `${iconSvg("highlighter", { size: 15 })}<span>Highlight</span>`;
+        highlightButton.classList.toggle("is-active-action", highlighted);
         highlightButton.setAttribute("aria-pressed", String(highlighted));
 
         actions.hidden = false;
@@ -1589,31 +1667,7 @@ export default async function renderReader(root, ctx, route) {
         if (highlightDialog?.open) {
             highlightSave.disabled = !info.canUseApi;
             highlightRemove.disabled = !info.canUseApi;
-            if (info.status === "online" && translationsData.translations.length <= 1) {
-            getTranslations({ force: true })
-                .then((fresh) => {
-                    if (!ctx.isCurrent() || !fresh?.translations?.length) {
-                        return;
-                    }
-                    translationsData = fresh;
-                    const refreshedLanguages = [...new Map(
-                        translationsData.translations.map((item) => [
-                            item.language || "",
-                            item.languageEnglishName || item.languageName || item.language || "Unknown",
-                        ]),
-                    )].sort((a, b) => a[1].localeCompare(b[1]));
-                    translationLanguage.innerHTML = '<option value="">All languages</option>'
-                        + refreshedLanguages.map(([code, label]) => (
-                            `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`
-                        )).join("");
-                    if (!translationPanel.hidden) {
-                        renderTranslationOptions();
-                    }
-                })
-                .catch(() => {});
-        }
-
-        if (info.canUseApi) {
+            if (info.canUseApi) {
                 setFormError(highlightError, "");
             }
         }

@@ -1,5 +1,29 @@
 /* Small, dependency-free UI helpers. */
 
+import { iconSvg } from "./icons.js";
+
+const LEGACY_ICON_MAP = {
+    "♡": "bookmark",
+    "✎": "highlighter",
+    "▧": "notebook",
+    "◷": "history",
+    "✧": "sparkles",
+    "✦": "sunrise",
+    "▤": "bookOpen",
+    "!": "alertCircle",
+};
+
+function renderEmptyIcon(icon) {
+    if (!icon) {
+        return iconSvg("sparkles", { size: 24 });
+    }
+    const mapped = LEGACY_ICON_MAP[icon] || icon;
+    if (/^[a-z][a-zA-Z]+$/.test(mapped)) {
+        return iconSvg(mapped, { size: 24 });
+    }
+    return escapeHtml(icon);
+}
+
 export function escapeHtml(value) {
     return String(value ?? "")
         .replaceAll("&", "&amp;")
@@ -251,8 +275,8 @@ export function setBusy(button, busy, busyLabel = "Working…") {
     }
 
     if (busy) {
-        if (!button.dataset.originalLabel) {
-            button.dataset.originalLabel = button.textContent;
+        if (!button.dataset.originalHtml) {
+            button.dataset.originalHtml = button.innerHTML;
         }
 
         button.disabled = true;
@@ -262,17 +286,17 @@ export function setBusy(button, busy, busyLabel = "Working…") {
         button.disabled = false;
         delete button.dataset.busy;
 
-        if (button.dataset.originalLabel) {
-            button.textContent = button.dataset.originalLabel;
-            delete button.dataset.originalLabel;
+        if (button.dataset.originalHtml) {
+            button.innerHTML = button.dataset.originalHtml;
+            delete button.dataset.originalHtml;
         }
     }
 }
 
-export function emptyState({ icon = "✦", title, message, action = "" }) {
+export function emptyState({ icon = "sparkles", title, message, action = "" }) {
     return `
         <div class="empty-state">
-            <div class="empty-icon" aria-hidden="true">${escapeHtml(icon)}</div>
+            <div class="empty-icon" aria-hidden="true">${renderEmptyIcon(icon)}</div>
             <h3>${escapeHtml(title)}</h3>
             <p>${escapeHtml(message)}</p>
             ${action}
@@ -292,7 +316,7 @@ export function loadingView(label = "Loading…") {
 export function errorView(message, action = "") {
     return `
         <div class="empty-state error-state">
-            <div class="empty-icon" aria-hidden="true">!</div>
+            <div class="empty-icon" aria-hidden="true">${iconSvg("alertCircle", { size: 24 })}</div>
             <h3>Something went wrong</h3>
             <p>${escapeHtml(message)}</p>
             ${action}

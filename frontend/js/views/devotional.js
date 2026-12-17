@@ -8,6 +8,8 @@
 
 import { getConnectivity, subscribeConnectivity } from "../connectivity.js";
 import { clearDevotionalCache, getTodayDevotional } from "../data.js";
+import { iconSvg } from "../icons.js";
+import { openNoteDialog } from "../note-dialog.js";
 import { escapeHtml } from "../ui.js";
 
 const DEFAULT_ATTRIBUTION = {
@@ -94,6 +96,9 @@ export function renderPeriodTabs(periods, activePeriod) {
                 .map((item) => {
                     const isActive = item.period === activePeriod;
                     const label = item.label || (item.period === "pm" ? "Evening" : "Morning");
+                    const periodIcon = item.period === "pm"
+                        ? iconSvg("moon", { size: 14 })
+                        : iconSvg("sunrise", { size: 14 });
                     return `
                         <button
                             type="button"
@@ -102,7 +107,8 @@ export function renderPeriodTabs(periods, activePeriod) {
                             data-devotional-period="${escapeHtml(item.period)}"
                             aria-selected="${isActive ? "true" : "false"}"
                         >
-                            ${escapeHtml(label)}
+                            ${periodIcon}
+                            <span>${escapeHtml(label)}</span>
                         </button>
                     `;
                 })
@@ -165,7 +171,7 @@ export function renderDevotionalUnavailableCard({ compact = false } = {}) {
         return `
             <div class="devotional-offline-strip" role="status">
                 <div class="devotional-offline-copy">
-                    <span class="devotional-offline-symbol" aria-hidden="true">✦</span>
+                    <span class="devotional-offline-symbol" aria-hidden="true">${iconSvg("sunrise", { size: 17 })}</span>
                     <div class="devotional-offline-text">
                         <span class="eyebrow">DAILY DEVOTIONAL</span>
                         <p>${escapeHtml(message)}</p>
@@ -216,7 +222,8 @@ function renderFullAttributionCard(rawAttribution, audioUrl) {
                 target="_blank"
                 rel="noopener noreferrer"
             >
-                Listen on Christ Himself <span aria-hidden="true">↗</span>
+                <span>Listen on Christ Himself</span>
+                ${iconSvg("externalLink", { size: 13 })}
             </a>
         `
         : "";
@@ -236,7 +243,8 @@ function renderFullAttributionCard(rawAttribution, audioUrl) {
                         target="_blank"
                         rel="noopener noreferrer"
                     >
-                        Visit christhimself.com <span aria-hidden="true">↗</span>
+                        <span>Visit christhimself.com</span>
+                        ${iconSvg("externalLink", { size: 13 })}
                     </a>
                 </div>
             </div>
@@ -366,6 +374,25 @@ function renderFullDevotionalContent(container, payload, activePeriod, ctx) {
                                         <h3>${escapeHtml(question.label || "Reflect")}</h3>
                                     </div>
                                     <p>${escapeHtml(question.prompt)}</p>
+                                    <div class="devotional-question-actions">
+                                        <button
+                                            type="button"
+                                            class="text-button devotional-action-link"
+                                            data-journal-question="${index}"
+                                        >
+                                            ${iconSvg("edit", { size: 13 })}
+                                            <span>Journal a note</span>
+                                        </button>
+                                        <a
+                                            class="text-button devotional-action-link"
+                                            href="#/ai?draft=${encodeURIComponent(
+                                                `Help me reflect on this devotional question (${formattedDate} · ${periodLabel}): ${question.prompt}`,
+                                            )}"
+                                        >
+                                            ${iconSvg("sparkles", { size: 13 })}
+                                            <span>Explore with AI</span>
+                                        </a>
+                                    </div>
                                 </article>
                             `,
                         )
@@ -379,7 +406,8 @@ function renderFullDevotionalContent(container, payload, activePeriod, ctx) {
         <header class="devotional-page-head">
             <div class="devotional-page-title">
                 <a class="devotional-back-link" href="#/home">
-                    <span aria-hidden="true">←</span> Back to Home
+                    ${iconSvg("arrowLeft", { size: 15 })}
+                    <span>Back to Home</span>
                 </a>
                 <span class="eyebrow">DAILY DEVOTIONAL</span>
                 <h1>${escapeHtml(devotional.title || DEFAULT_ATTRIBUTION.source_name)}</h1>
@@ -437,7 +465,8 @@ export default async function renderDevotional(root, ctx, route) {
             <header class="devotional-page-head">
                 <div class="devotional-page-title">
                     <a class="devotional-back-link" href="#/home">
-                        <span aria-hidden="true">←</span> Back to Home
+                        ${iconSvg("arrowLeft", { size: 15 })}
+                        <span>Back to Home</span>
                     </a>
                     <span class="eyebrow">DAILY DEVOTIONAL</span>
                     <h1>Daily Devotional</h1>
@@ -510,6 +539,24 @@ export default async function renderDevotional(root, ctx, route) {
                 } catch (error) {
                     /* History update is optional. */
                 }
+            }
+            return;
+        }
+
+        const journalBtn = event.target.closest("[data-journal-question]");
+        if (journalBtn && payload) {
+            const entry = getPeriodEntry(payload.devotional, activePeriod);
+            const idx = Number(journalBtn.dataset.journalQuestion);
+            const question = entry?.questions?.[idx];
+            if (question) {
+                const formatted = formatDevotionalDate(payload.devotional);
+                const periodLabel = entry.label || (entry.period === "pm" ? "Evening" : "Morning");
+                openNoteDialog({
+                    defaults: {
+                        title: `${question.label || "Devotional Reflection"} — ${formatted}`,
+                        content: `${periodLabel} Devotional Prompt:\n${question.prompt}\n\nReflection:\n`,
+                    },
+                });
             }
             return;
         }

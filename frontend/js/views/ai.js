@@ -6,6 +6,7 @@ import {
     subscribeConnectivity,
 } from "../connectivity.js";
 import { getSelectedTranslation } from "../data.js";
+import { iconSvg } from "../icons.js";
 import {
     clearAiDraft,
     readAiDraft,
@@ -58,7 +59,7 @@ function userMessageHtml(message) {
 function assistantMessageHtml(message) {
     return `
         <article class="message message-assistant" data-message-id="${Number(message.id) || ""}">
-            <div class="message-avatar" aria-hidden="true">✧</div>
+            <div class="message-avatar" aria-hidden="true">${iconSvg("sparkles", { size: 16 })}</div>
             <div class="message-body">
                 <div class="message-content">${renderMessage(message.content)}</div>
                 ${messageTime(message.created_at)}
@@ -82,14 +83,14 @@ export default async function renderAI(root, ctx, route) {
     const initialDraft = route.query.get("draft") || "";
 
     root.innerHTML = `
-        <header class="view-head">
+        <header class="view-head ai-view-head">
             <div>
-                <span class="eyebrow">Sheep's</span>
+                <span class="eyebrow">SHEEP'S AI COMPANION</span>
                 <h1>A conversation in <span class="accent">the Word.</span></h1>
-                <p class="view-sub">
-                    Ask questions, explore passages, and think through Scripture with Sheep's.
-                </p>
             </div>
+            <p class="view-sub">
+                Ask questions, explore passages, and think through Scripture with Sheep's.
+            </p>
         </header>
 
         <div class="ai-layout">
@@ -98,7 +99,8 @@ export default async function renderAI(root, ctx, route) {
                     <span class="eyebrow">CONVERSATIONS</span>
                     <div class="ai-sidebar-head-actions">
                         <button class="button button-primary button-small" type="button" id="new-chat">
-                            + New Chat
+                            ${iconSvg("plus", { size: 14 })}
+                            <span>New Chat</span>
                         </button>
                         <button
                             class="icon-button ai-drawer-close"
@@ -106,7 +108,7 @@ export default async function renderAI(root, ctx, route) {
                             id="ai-drawer-close"
                             aria-label="Close conversations"
                             title="Close conversations"
-                        >✕</button>
+                        >${iconSvg("x", { size: 16 })}</button>
                     </div>
                 </div>
 
@@ -124,7 +126,7 @@ export default async function renderAI(root, ctx, route) {
                         aria-controls="ai-sidebar"
                         aria-expanded="false"
                     >
-                        <span class="ai-drawer-toggle-icon" aria-hidden="true">☰</span>
+                        <span class="ai-drawer-toggle-icon" aria-hidden="true">${iconSvg("messageSquare", { size: 15 })}</span>
                         <span>Conversations</span>
                     </button>
                     <button
@@ -132,7 +134,8 @@ export default async function renderAI(root, ctx, route) {
                         type="button"
                         id="new-chat-mobile"
                     >
-                        + New Chat
+                        ${iconSvg("plus", { size: 14 })}
+                        <span>New Chat</span>
                     </button>
                 </div>
 
@@ -140,20 +143,25 @@ export default async function renderAI(root, ctx, route) {
 
                 <div class="composer-status" id="composer-status" role="status" aria-live="polite" hidden></div>
 
-                <form class="composer" id="composer">
-                    <label class="visually-hidden" for="composer-input">Your question</label>
-                    <textarea
-                        id="composer-input"
-                        rows="1"
-                        maxlength="20000"
-                        placeholder="Ask about a passage, a theme, or your walk in faith…"
-                    ></textarea>
-                    <button class="button button-primary" type="submit" id="send-button">
-                        Send
-                    </button>
-                </form>
+                <div class="composer-dock">
+                    <form class="composer" id="composer">
+                        <label class="visually-hidden" for="composer-input">Your question</label>
+                        <div class="composer-box">
+                            <textarea
+                                id="composer-input"
+                                rows="1"
+                                maxlength="20000"
+                                placeholder="Ask about a passage, a theme, or your walk in faith…"
+                            ></textarea>
+                            <button class="button button-primary composer-send" type="submit" id="send-button">
+                                <span>Send</span>
+                                ${iconSvg("send", { size: 15 })}
+                            </button>
+                        </div>
+                    </form>
 
-                <p class="composer-hint">Enter to send · Shift + Enter for a new line</p>
+                    <p class="composer-hint">Enter to send · Shift + Enter for a new line</p>
+                </div>
             </section>
         </div>
 
@@ -425,7 +433,7 @@ export default async function renderAI(root, ctx, route) {
                             aria-label="Delete conversation"
                             title="${offline ? "Reconnect to delete conversations" : "Delete conversation"}"
                             ${offline ? "disabled" : ""}
-                        >✕</button>
+                        >${iconSvg("trash", { size: 14 })}</button>
                     </div>
                 `;
             })
@@ -443,7 +451,9 @@ export default async function renderAI(root, ctx, route) {
 
         chatArea.innerHTML = `
             <div class="chat-empty">
-                <div class="chat-empty-icon" aria-hidden="true">✧</div>
+                <div class="chat-empty-logo" aria-hidden="true">
+                    <img src="/images/logo.webp" alt="" width="44" height="44">
+                </div>
                 <span class="eyebrow">SHEEP'S AI STUDY</span>
                 <h2>Ask anything about Scripture.</h2>
                 <p>
@@ -455,7 +465,8 @@ export default async function renderAI(root, ctx, route) {
                     ${SUGGESTIONS.map(
                         (suggestion) => `
                             <button type="button" class="suggestion" data-suggestion="${escapeHtml(suggestion)}">
-                                ${escapeHtml(suggestion)}
+                                <span>${escapeHtml(suggestion)}</span>
+                                <span class="suggestion-arrow" aria-hidden="true">${iconSvg("arrowRight", { size: 14 })}</span>
                             </button>
                         `,
                     ).join("")}
@@ -485,18 +496,21 @@ export default async function renderAI(root, ctx, route) {
 
         chatArea.innerHTML = `
             <div class="chat-head">
-                <div>
-                    <span class="eyebrow">CONVERSATION</span>
-                    <h2>${escapeHtml(title)}</h2>
+                <div class="chat-head-inner">
+                    <div class="chat-head-title">
+                        <span class="eyebrow">CONVERSATION</span>
+                        <h2>${escapeHtml(title)}</h2>
+                    </div>
+                    <button
+                        class="button button-ghost button-small"
+                        type="button"
+                        id="delete-conversation"
+                        ${canUseApi() ? "" : "disabled"}
+                    >
+                        ${iconSvg("trash", { size: 14 })}
+                        <span>Delete</span>
+                    </button>
                 </div>
-                <button
-                    class="button button-ghost button-small"
-                    type="button"
-                    id="delete-conversation"
-                    ${canUseApi() ? "" : "disabled"}
-                >
-                    Delete
-                </button>
             </div>
 
             ${offlineNote}
@@ -550,7 +564,7 @@ export default async function renderAI(root, ctx, route) {
         element.className = "message message-assistant is-typing";
         element.dataset.typing = "true";
         element.innerHTML = `
-            <div class="message-avatar" aria-hidden="true">✧</div>
+            <div class="message-avatar" aria-hidden="true">${iconSvg("sparkles", { size: 16 })}</div>
             <div class="message-body">
                 <div class="message-content typing-dots" aria-label="Sheep's is thinking">
                     <span></span><span></span><span></span>
@@ -841,13 +855,16 @@ export default async function renderAI(root, ctx, route) {
                         "beforebegin",
                         `
                             <div class="chat-head">
-                                <div>
-                                    <span class="eyebrow">CONVERSATION</span>
-                                    <h2>${escapeHtml(created.conversation.title)}</h2>
+                                <div class="chat-head-inner">
+                                    <div class="chat-head-title">
+                                        <span class="eyebrow">CONVERSATION</span>
+                                        <h2>${escapeHtml(created.conversation.title)}</h2>
+                                    </div>
+                                    <button class="button button-ghost button-small" type="button" id="delete-conversation">
+                                        ${iconSvg("trash", { size: 14 })}
+                                        <span>Delete</span>
+                                    </button>
                                 </div>
-                                <button class="button button-ghost button-small" type="button" id="delete-conversation">
-                                    Delete
-                                </button>
                             </div>
                         `,
                     );

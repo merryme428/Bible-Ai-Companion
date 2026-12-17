@@ -13,6 +13,7 @@ import {
     referenceLabel,
 } from "../data.js";
 import { openNoteDialog } from "../note-dialog.js";
+import { iconSvg } from "../icons.js";
 import {
     readCachedLibrary,
     updateCachedLibraryItem,
@@ -296,7 +297,7 @@ export async function renderBookmarks(root, ctx) {
 
                             return `
                                 <article class="library-item" data-record="${Number(record.id)}">
-                                    <div class="library-icon" aria-hidden="true">♡</div>
+                                    <div class="library-icon" aria-hidden="true">${iconSvg("bookmarkFilled", { size: 18 })}</div>
 
                                     <div class="library-main">
                                         <div class="library-title-row">
@@ -307,15 +308,18 @@ export async function renderBookmarks(root, ctx) {
                                     </div>
 
                                     <div class="library-actions">
-                                        <a class="button button-ghost button-small" href="${readerHref(record)}">Open</a>
+                                        <a class="button button-ghost button-small" href="${readerHref(record)}">
+                                            <span>Open</span>
+                                            ${iconSvg("arrowRight", { size: 13 })}
+                                        </a>
                                         <button
-                                            class="icon-button"
+                                            class="icon-button icon-button-danger"
                                             type="button"
                                             data-delete="${Number(record.id)}"
                                             aria-label="Delete bookmark"
                                             title="${offlineMode ? "Reconnect to delete bookmarks" : "Delete bookmark"}"
                                             ${offlineMode ? "disabled" : ""}
-                                        >✕</button>
+                                        >${iconSvg("trash", { size: 15 })}</button>
                                     </div>
                                 </article>
                             `;
@@ -474,7 +478,7 @@ export async function renderHighlights(root, ctx) {
                             const color = safeHighlightColor(record.highlight_color);
 
                             return `
-                                <article class="library-item" data-record="${Number(record.id)}" data-color="${color}">
+                                <article class="library-item library-highlight-item" data-record="${Number(record.id)}" data-color="${color}">
                                     <div class="library-icon library-icon-swatch" aria-hidden="true">
                                         <span class="color-swatch swatch-${color}"></span>
                                     </div>
@@ -482,21 +486,25 @@ export async function renderHighlights(root, ctx) {
                                     <div class="library-main">
                                         <div class="library-title-row">
                                             <a class="library-reference" href="${readerHref(record)}">${escapeHtml(reference)}</a>
-                                            <span class="library-meta">${escapeHtml(color)} · ${escapeHtml(formatRelative(record.created_at))}</span>
+                                            <span class="highlight-color-badge badge-${color}">${escapeHtml(color)}</span>
+                                            <span class="library-meta">${escapeHtml(formatRelative(record.created_at))}</span>
                                         </div>
                                         ${previewMarkup(record)}
                                     </div>
 
                                     <div class="library-actions">
-                                        <a class="button button-ghost button-small" href="${readerHref(record)}">Open</a>
+                                        <a class="button button-ghost button-small" href="${readerHref(record)}">
+                                            <span>Open</span>
+                                            ${iconSvg("arrowRight", { size: 13 })}
+                                        </a>
                                         <button
-                                            class="icon-button"
+                                            class="icon-button icon-button-danger"
                                             type="button"
                                             data-delete="${Number(record.id)}"
                                             aria-label="Delete highlight"
                                             title="${offlineMode ? "Reconnect to remove highlights" : "Delete highlight"}"
                                             ${offlineMode ? "disabled" : ""}
-                                        >✕</button>
+                                        >${iconSvg("trash", { size: 15 })}</button>
                                     </div>
                                 </article>
                             `;
@@ -648,7 +656,7 @@ export async function renderNotes(root, ctx) {
             eyebrow: "MY LIBRARY",
             title: "My Notes",
             description: `${count} personal note${count === 1 ? "" : "s"} · thoughts to carry with you.`,
-            action: '<button class="button button-primary" type="button" data-new-note>+ New note</button>',
+            action: `<button class="button button-primary" type="button" data-new-note>${iconSvg("plus", { size: 15 })}<span>New note</span></button>`,
         })}
 
         ${offlineMode ? offlineLibraryBanner("notes") : ""}
@@ -865,7 +873,7 @@ export async function renderHistory(root, ctx) {
 
                             return `
                                 <article class="history-item" data-record="${Number(record.id)}">
-                                    <div class="history-symbol" aria-hidden="true">◷</div>
+                                    <div class="history-symbol" aria-hidden="true">${iconSvg("history", { size: 18 })}</div>
 
                                     <div class="history-main">
                                         <a class="library-reference" href="${readerHref(record)}">${escapeHtml(reference)}</a>
@@ -875,15 +883,18 @@ export async function renderHistory(root, ctx) {
                                     </div>
 
                                     <div class="library-actions">
-                                        <a class="button button-ghost button-small" href="${readerHref(record)}">Continue</a>
+                                        <a class="button button-ghost button-small" href="${readerHref(record)}">
+                                            <span>Continue</span>
+                                            ${iconSvg("arrowRight", { size: 13 })}
+                                        </a>
                                         <button
-                                            class="icon-button"
+                                            class="icon-button icon-button-danger"
                                             type="button"
                                             data-delete="${Number(record.id)}"
                                             aria-label="Delete history entry"
                                             title="${offlineMode ? "Reconnect to remove history" : "Delete history entry"}"
                                             ${offlineMode ? "disabled" : ""}
-                                        >✕</button>
+                                        >${iconSvg("trash", { size: 15 })}</button>
                                     </div>
                                 </article>
                             `;

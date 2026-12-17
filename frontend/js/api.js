@@ -23,14 +23,22 @@ import {
 const PRODUCTION_API_BASE = "https://bible-ai-companion.onrender.com";
 
 function resolveApiBase() {
+    const { hostname, origin, protocol } = window.location;
+
+    if (
+        !isNativeCapacitor()
+        && protocol === "http:"
+        && (hostname === "localhost" || hostname === "127.0.0.1")
+    ) {
+        return "";
+    }
+
     const metaBase = document.querySelector('meta[name="api-base"]');
     const configured = (metaBase?.content || "").trim().replace(/\/+$/, "");
 
     if (configured) {
         return configured;
     }
-
-    const { hostname, origin } = window.location;
 
     if (
         !hostname
@@ -492,8 +500,8 @@ export const api = {
  * ---------------------------------------------------------------------- */
 
 const THEME_COLORS = {
-    light: "#F6F7F3",
-    dark: "#121817",
+    light: "#F6F5F0",
+    dark: "#101614",
 };
 
 let preferences = null;

@@ -14,6 +14,7 @@ import {
     translationLabel,
 } from "../data.js";
 import { readCachedLibrary, writeCachedLibrary } from "../storage.js";
+import { iconSvg } from "../icons.js";
 import { escapeHtml, formatRelative } from "../ui.js";
 import {
     formatDevotionalDate,
@@ -27,38 +28,28 @@ import {
 
 export default async function renderHome(root, ctx) {
     root.innerHTML = `
-        <section class="page-intro">
-            <div>
-                <span class="eyebrow">YOUR STUDY SPACE</span>
-                <h1>Welcome to <span>Sheep's.</span></h1>
-                <p>
-                    A peaceful space to explore Scripture,
-                    reflect on God's Word, and grow in faith.
-                </p>
-            </div>
-        </section>
-
         <section class="welcome-banner">
             <div class="welcome-content">
-                <span class="banner-label">A MOMENT WITH THE WORD</span>
+                <span class="banner-label">WELCOME TO SHEEP'S · YOUR STUDY SPACE</span>
 
-                <h2>
+                <h1>
                     Make time for what
                     <span>truly matters.</span>
-                </h2>
+                </h1>
 
                 <p>
-                    Begin your Bible study journey one passage
-                    at a time. Read, reflect, and discover
-                    deeper meaning in Scripture.
+                    A calm space to read Scripture, reflect on daily devotionals,
+                    and explore God's Word at your own pace.
                 </p>
 
                 <div class="banner-actions">
                     <a class="button banner-button" href="#/read/JHN/3">
-                        Start reading <span aria-hidden="true">→</span>
+                        <span>Start reading</span>
+                        ${iconSvg("arrowRight", { size: 16 })}
                     </a>
-                    <a class="banner-link" href="#/ai">
-                        Ask Sheep's <span aria-hidden="true">✧</span>
+                    <a class="button banner-button-secondary" href="#/ai">
+                        ${iconSvg("sparkles", { size: 16 })}
+                        <span>Ask Sheep's</span>
                     </a>
                 </div>
             </div>
@@ -68,15 +59,15 @@ export default async function renderHome(root, ctx) {
                 <div class="art-orbit orbit-two"></div>
 
                 <div class="art-book">
-                    <span class="book-symbol">✧</span>
+                    <span class="book-symbol">${iconSvg("bookOpen", { size: 22 })}</span>
                     <span class="book-line"></span>
                     <span class="book-line short-line"></span>
                     <span class="book-line"></span>
                 </div>
 
-                <span class="art-star star-one">✦</span>
-                <span class="art-star star-two">✧</span>
-                <span class="art-star star-three">·</span>
+                <span class="art-star star-one">${iconSvg("sparkles", { size: 16 })}</span>
+                <span class="art-star star-two"></span>
+                <span class="art-star star-three"></span>
             </div>
         </section>
 
@@ -96,67 +87,70 @@ export default async function renderHome(root, ctx) {
                     <h2>Your Study Space</h2>
                 </div>
 
-                <p>Everything you need for your Bible study.</p>
+                <p>Everything you need for calm, focused Bible study.</p>
             </div>
 
             <div class="feature-grid">
                 <a class="feature-card bible-card" href="#/read/JHN/3">
                     <div class="feature-top">
-                        <div class="feature-icon">▤</div>
+                        <div class="feature-icon" aria-hidden="true">${iconSvg("bookOpen", { size: 20 })}</div>
                         <span class="feature-category">SCRIPTURE</span>
                     </div>
 
                     <h3>Read the Bible</h3>
 
                     <p>
-                        Explore Bible books, chapters, and verses
-                        in one simple reading space.
+                        Explore books, chapters, and verses across translations
+                        in a quiet, readable layout.
                     </p>
 
                     <span class="feature-action">
-                        Open reader <span aria-hidden="true">→</span>
+                        <span>Open reader</span>
+                        ${iconSvg("arrowRight", { size: 15 })}
                     </span>
                 </a>
 
                 <a class="feature-card ai-card" href="#/ai">
                     <div class="feature-top">
-                        <div class="feature-icon">✧</div>
+                        <div class="feature-icon" aria-hidden="true">${iconSvg("sparkles", { size: 20 })}</div>
                         <span class="feature-category">COMPANION</span>
                     </div>
 
-                    <h3>Sheep's</h3>
+                    <h3>Sheep's AI</h3>
                     <p>
-                        Ask questions, understand passages,
-                        and explore biblical topics.
+                        Ask questions, unpack context, and think through passages
+                        and biblical themes together.
                     </p>
 
                     <span class="feature-action">
-                        Open study <span aria-hidden="true">→</span>
+                        <span>Start a conversation</span>
+                        ${iconSvg("arrowRight", { size: 15 })}
                     </span>
                 </a>
 
                 <a class="feature-card library-card" href="#/bookmarks">
                     <div class="feature-top">
-                        <div class="feature-icon">♡</div>
+                        <div class="feature-icon" aria-hidden="true">${iconSvg("bookmark", { size: 20 })}</div>
                         <span class="feature-category">PERSONAL LIBRARY</span>
                     </div>
 
                     <h3>Your Collection</h3>
 
                     <p>
-                        Keep your favorite verses, highlights,
-                        and personal Bible study notes together.
+                        Keep your bookmarked verses, colour highlights,
+                        and personal study notes in one place.
                     </p>
 
                     <span class="feature-action">
-                        Open library <span aria-hidden="true">→</span>
+                        <span>Open library</span>
+                        ${iconSvg("arrowRight", { size: 15 })}
                     </span>
                 </a>
             </div>
         </section>
 
         <section class="reflection-card" id="home-verse">
-            <div class="reflection-icon">✦</div>
+            <div class="reflection-icon" aria-hidden="true">${iconSvg("sparkles", { size: 22 })}</div>
 
             <div class="reflection-content">
                 <span class="eyebrow">VERSE TO EXPLORE</span>
@@ -166,12 +160,10 @@ export default async function renderHome(root, ctx) {
                     and reflect on its message of love.
                 </p>
             </div>
-
-            <span class="reflection-decoration">✧</span>
         </section>
 
         <footer class="page-footer">
-            <p>Sheep's · A companion for your walk in faith.</p>
+            <p>Sheep's · A quiet companion for your walk in faith.</p>
         </footer>
     `;
 
@@ -272,7 +264,8 @@ export default async function renderHome(root, ctx) {
                             class="button button-primary"
                             href="#/devotional?period=${encodeURIComponent(entry.period)}"
                         >
-                            Read Full Devotional <span aria-hidden="true">→</span>
+                            <span>Read Full Devotional</span>
+                            ${iconSvg("arrowRight", { size: 15 })}
                         </a>
                         ${metaPills.length ? `
                             <span class="devotional-meta-summary">${escapeHtml(metaPills.join(" · "))}</span>
@@ -306,14 +299,15 @@ export default async function renderHome(root, ctx) {
         container.hidden = false;
         container.innerHTML = `
             <div class="continue-card">
-                <div class="continue-symbol" aria-hidden="true">◷</div>
+                <div class="continue-symbol" aria-hidden="true">${iconSvg("history", { size: 20 })}</div>
                 <div class="continue-copy">
                     <span class="eyebrow">CONTINUE READING</span>
                     <h2>${escapeHtml(reference)}</h2>
-                    <p>Picked up ${escapeHtml(formatRelative(entry.last_read_at))}. ${escapeHtml(entryLabel)}.</p>
+                    <p>Picked up ${escapeHtml(formatRelative(entry.last_read_at))} · <span class="continue-translation-pill">${escapeHtml(entryLabel)}</span></p>
                 </div>
                 <a class="button button-primary" href="#/read/${encodeURIComponent(entry.book_id)}/${Number(entry.chapter_number)}?translation=${encodeURIComponent(entryTranslation)}">
-                    Continue <span aria-hidden="true">→</span>
+                    <span>Continue</span>
+                    ${iconSvg("arrowRight", { size: 15 })}
                 </a>
             </div>
         `;
@@ -336,7 +330,7 @@ export default async function renderHome(root, ctx) {
         const total = verses.length;
 
         container.innerHTML = `
-            <div class="reflection-icon">✦</div>
+            <div class="reflection-icon" aria-hidden="true">${iconSvg("sparkles", { size: 22 })}</div>
 
             <div class="reflection-content">
                 <span class="eyebrow">VERSE TO EXPLORE · ${escapeHtml(selectedLabel)}</span>
@@ -345,17 +339,17 @@ export default async function renderHome(root, ctx) {
 
                 <div class="reflection-actions">
                     <a class="button button-primary" href="#/read/JHN/3?translation=${encodeURIComponent(selectedTranslation)}">
-                        Read chapter (${total} verses)
+                        ${iconSvg("bookOpen", { size: 15 })}
+                        <span>Read chapter (${total} verses)</span>
                     </a>
                     <a class="button button-ghost" href="#/ai?draft=${encodeURIComponent(
                         `Help me understand John 3:16: “${verse.text}”`,
                     )}">
-                        Ask AI <span aria-hidden="true">✧</span>
+                        ${iconSvg("sparkles", { size: 15 })}
+                        <span>Ask AI</span>
                     </a>
                 </div>
             </div>
-
-            <span class="reflection-decoration">✧</span>
         `;
     }
 

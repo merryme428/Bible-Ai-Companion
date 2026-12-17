@@ -21,10 +21,24 @@ import {
 } from "./connectivity.js";
 import {
     getBooks,
+    getCachedTranslationStats,
     getSelectedTranslation,
     getTranslations,
+    isTranslationBundledOffline,
+    setSelectedTranslation,
+    translationLabel,
+    translationName,
 } from "./data.js";
-import { dismissToast, errorView, loadingView, toast } from "./ui.js";
+import { iconSvg } from "./icons.js";
+import {
+    closeDialog,
+    dismissToast,
+    errorView,
+    escapeHtml,
+    loadingView,
+    openDialog,
+    toast,
+} from "./ui.js";
 
 import renderHome from "./views/home.js";
 import renderDevotional from "./views/devotional.js";
@@ -59,6 +73,17 @@ const TITLES = {
     history: "Reading History | Sheep's",
 };
 
+const TOPBAR_CONTEXT = {
+    home: { eyebrow: "YOUR PERSONAL BIBLE COMPANION", subtitle: "Read. Reflect. Grow." },
+    devotional: { eyebrow: "DAILY DEVOTIONAL", subtitle: "Morning & evening reflections." },
+    read: { eyebrow: "SCRIPTURE READER", subtitle: "Read slowly, reflect deeply." },
+    ai: { eyebrow: "SHEEP'S AI COMPANION", subtitle: "Explore Scripture in conversation." },
+    bookmarks: { eyebrow: "MY LIBRARY", subtitle: "Saved verses to return to." },
+    highlights: { eyebrow: "MY LIBRARY", subtitle: "Colour-coded passages for recall." },
+    notes: { eyebrow: "MY LIBRARY", subtitle: "Personal reflections & study notes." },
+    history: { eyebrow: "MY LIBRARY", subtitle: "Pick up right where you left off." },
+};
+
 const view = document.getElementById("view");
 const textSizeDock = document.getElementById("text-size-dock");
 const textSizeControl = document.querySelector("[data-text-size-control]");
@@ -66,7 +91,6 @@ const textSizeToggle = document.getElementById("font-size-toggle");
 const textSizeToggleLabel = document.getElementById("font-size-toggle-label");
 const textSizePanel = document.getElementById("font-size-panel");
 const mobileNavQuery = window.matchMedia("(max-width: 1180px)");
-const mobilePickerQuery = window.matchMedia("(max-width: 768px)");
 
 const FONT_SIZE_SHORT_LABELS = {
     small: "S",
@@ -174,6 +198,16 @@ function updateNavigation(route) {
             link.removeAttribute("aria-current");
         }
     });
+
+    const ctx = TOPBAR_CONTEXT[active] || TOPBAR_CONTEXT.home;
+    const eyebrowEl = document.getElementById("topbar-eyebrow");
+    const subtitleEl = document.getElementById("topbar-subtitle");
+    if (eyebrowEl) {
+        eyebrowEl.textContent = ctx.eyebrow;
+    }
+    if (subtitleEl) {
+        subtitleEl.textContent = ctx.subtitle;
+    }
 }
 
 function documentTitle(route) {
@@ -418,18 +452,27 @@ function bindNavigationDrawer() {
     } else {
         mobileNavQuery.addListener(syncResponsiveChrome);
     }
+}
 
-    const closePickerOnDesktop = () => {
-        if (!mobilePickerQuery.matches) {
-            closeTextSizePanel();
-        }
-    };
+function syncPreferencesDialogControls() {
+    const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    const fontSize = ["small", "medium", "large"].includes(
+        document.documentElement.dataset.fontSize,
+    )
+        ? document.documentElement.dataset.fontSize
+        : "medium";
 
-    if (typeof mobilePickerQuery.addEventListener === "function") {
-        mobilePickerQuery.addEventListener("change", closePickerOnDesktop);
-    } else {
-        mobilePickerQuery.addListener(closePickerOnDesktop);
-    }
+    document.querySelectorAll("[data-pref-theme]").forEach((btn) => {
+        const selected = btn.dataset.prefTheme === theme;
+        btn.classList.toggle("is-selected", selected);
+        btn.setAttribute("aria-checked", String(selected));
+    });
+
+    document.querySelectorAll("[data-pref-size]").forEach((btn) => {
+        const selected = btn.dataset.prefSize === fontSize;
+        btn.classList.toggle("is-selected", selected);
+        btn.setAttribute("aria-checked", String(selected));
+    });
 }
 
 function syncShellControls() {
@@ -438,7 +481,9 @@ function syncShellControls() {
     const toggle = document.getElementById("theme-toggle");
 
     if (icon) {
-        icon.textContent = theme === "dark" ? "☀" : "☾";
+        icon.innerHTML = theme === "dark"
+            ? iconSvg("sun", { size: 17 })
+            : iconSvg("moon", { size: 17 });
     }
 
     if (toggle) {
@@ -470,6 +515,8 @@ function syncShellControls() {
             option.setAttribute("aria-selected", String(selected));
         });
     }
+
+    syncPreferencesDialogControls();
 }
 
 function updateConnectionStatus(info = getConnectivity()) {
@@ -562,7 +609,7 @@ async function setTheme(theme) {
     const themeColor = document.querySelector('meta[name="theme-color"]');
 
     if (themeColor) {
-        themeColor.setAttribute("content", theme === "dark" ? "#121817" : "#F6F7F3");
+        themeColor.setAttribute("content", theme === "dark" ? "#101614" : "#F6F5F0");
     }
 
     syncShellControls();
@@ -589,9 +636,186 @@ async function setFontSize(size) {
     });
 }
 
+let prefTranslationsCache = null;
+
+function renderPrefTranslationList(query = "") {
+    const listEl = document.getElementById("pref-translation-list");
+    const currentEl = document.getElementById("pref-translation-current");
+    if (!listEl) {
+        return;
+    }
+
+    const selectedId = getSelectedTranslation();
+
+    if (!prefTranslationsCache?.translations?.length) {
+        if (currentEl) {
+            currentEl.textContent = selectedId === "eng_kjv" ? "KJV" : selectedId;
+        }
+        listEl.innerHTML = '<p class="translation-empty">Connect to the internet to browse translations.</p>';
+        return;
+    }
+
+    const activeMeta = prefTranslationsCache.byId[selectedId];
+    if (currentEl) {
+        currentEl.textContent = activeMeta
+            ? `${translationLabel(activeMeta)} · ${translationName(activeMeta)}`
+            : (selectedId === "eng_kjv" ? "KJV" : selectedId);
+    }
+
+    const normalizedQuery = query.trim().toLowerCase();
+    const offline = isDeviceOffline();
+    const cachedStats = getCachedTranslationStats();
+
+    const matches = prefTranslationsCache.translations
+        .filter((item) => {
+            if (!normalizedQuery) {
+                return true;
+            }
+            return [
+                item.name,
+                item.englishName,
+                item.fullName,
+                item.shortName,
+                item.abbreviation,
+                item.id,
+                item.language,
+                item.languageName,
+                item.languageEnglishName,
+            ].some((val) => String(val || "").toLowerCase().includes(normalizedQuery));
+        })
+        .slice(0, 60);
+
+    if (!matches.length) {
+        listEl.innerHTML = '<p class="translation-empty">No translations match your search.</p>';
+        return;
+    }
+
+    listEl.innerHTML = matches
+        .map((item) => {
+            const selected = item.id === selectedId;
+            const bundled = isTranslationBundledOffline(item.id);
+            const savedCount = cachedStats.get(item.id) || 0;
+            const language = item.languageEnglishName || item.languageName || item.language || "";
+            const badge = bundled
+                ? '<span class="cached-pill">Offline</span>'
+                : (savedCount > 0
+                    ? `<span class="cached-pill">${savedCount} saved</span>`
+                    : (offline ? '<span class="cached-pill is-online-only">Online</span>' : ""));
+
+            return `
+                <button
+                    type="button"
+                    class="translation-option${selected ? " is-selected" : ""}"
+                    role="option"
+                    aria-selected="${selected ? "true" : "false"}"
+                    data-pref-translation="${escapeHtml(item.id)}"
+                >
+                    <span class="translation-option-abbr">${escapeHtml(translationLabel(item))}</span>
+                    <span class="translation-option-info">
+                        <span class="translation-option-row">
+                            <strong>${escapeHtml(translationName(item))}</strong>
+                            ${badge}
+                        </span>
+                        <span>${escapeHtml(language)}</span>
+                    </span>
+                </button>
+            `;
+        })
+        .join("");
+}
+
+async function openPreferencesDialog() {
+    const dialog = document.getElementById("preferences-dialog");
+    const searchInput = document.getElementById("pref-translation-search");
+    const listEl = document.getElementById("pref-translation-list");
+    if (!dialog) {
+        return;
+    }
+
+    if (navOpen) {
+        setNavState(false);
+    }
+    closeTextSizePanel();
+    syncPreferencesDialogControls();
+
+    if (searchInput) {
+        searchInput.value = "";
+    }
+
+    openDialog(dialog);
+
+    if (!prefTranslationsCache && listEl) {
+        listEl.innerHTML = '<p class="translation-empty">Loading translations…</p>';
+    }
+
+    try {
+        prefTranslationsCache = await getTranslations();
+        renderPrefTranslationList(searchInput?.value || "");
+        listEl?.querySelector(".translation-option.is-selected")?.scrollIntoView({ block: "nearest" });
+    } catch (error) {
+        renderPrefTranslationList(searchInput?.value || "");
+    }
+}
+
+function bindPreferencesDialog() {
+    const dialog = document.getElementById("preferences-dialog");
+    const themeGroup = document.getElementById("pref-theme-group");
+    const sizeGroup = document.getElementById("pref-size-group");
+    const searchInput = document.getElementById("pref-translation-search");
+    const listEl = document.getElementById("pref-translation-list");
+
+    document.addEventListener("click", (event) => {
+        if (event.target.closest("[data-open-preferences]")) {
+            openPreferencesDialog();
+        }
+    });
+
+    themeGroup?.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-pref-theme]");
+        if (btn?.dataset.prefTheme) {
+            setTheme(btn.dataset.prefTheme);
+        }
+    });
+
+    sizeGroup?.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-pref-size]");
+        if (btn?.dataset.prefSize) {
+            setFontSize(btn.dataset.prefSize);
+        }
+    });
+
+    searchInput?.addEventListener("input", () => {
+        renderPrefTranslationList(searchInput.value);
+    });
+
+    listEl?.addEventListener("click", (event) => {
+        const option = event.target.closest("[data-pref-translation]");
+        const nextId = option?.dataset.prefTranslation;
+        if (!nextId) {
+            return;
+        }
+
+        setSelectedTranslation(nextId);
+        renderPrefTranslationList(searchInput?.value || "");
+        savePreferences({ default_translation: nextId }).catch(() => {});
+
+        const meta = prefTranslationsCache?.byId?.[nextId];
+        toast(`Default translation set to ${meta ? translationLabel(meta) : nextId}.`, "success", { duration: 2600 });
+
+        const route = parseRoute();
+        if (route.name === "read") {
+            const bookId = route.segments[1] || "JHN";
+            const chapter = route.segments[2] || "3";
+            closeDialog(dialog);
+            navigate(`#/read/${encodeURIComponent(bookId)}/${Number(chapter)}?translation=${encodeURIComponent(nextId)}`);
+        }
+    });
+}
+
 function bindShell() {
     syncResponsiveChrome();
     bindNavigationDrawer();
+    bindPreferencesDialog();
 
     document.getElementById("connection-status")?.addEventListener("click", () => {
         const info = getConnectivity();
@@ -674,6 +898,10 @@ function bindShell() {
     });
 
     window.addEventListener("hashchange", () => {
+        document.querySelectorAll("dialog[open]").forEach((dialog) => {
+            dialog.close();
+        });
+        closeTextSizePanel();
         setNavState(false);
         renderRoute();
     });
