@@ -162,11 +162,14 @@ export function renderDevotionalCacheNote(cacheMeta, devotional, { compact = fal
 export function renderDevotionalUnavailableCard({ compact = false } = {}) {
     const connectivity = getConnectivity();
     const isOffline = connectivity.isOffline;
+    const isWaking = Boolean(connectivity.waking);
 
     if (compact) {
         const message = isOffline
             ? "Available once you're back online. Previously opened devotionals stay saved here."
-            : "Today's devotional is temporarily unreachable and will refresh automatically.";
+            : (isWaking
+                ? "Waking up server… Today's devotional will appear automatically once ready."
+                : "Today's devotional is temporarily unreachable and will refresh automatically.");
 
         return `
             <div class="devotional-offline-strip" role="status">
@@ -180,7 +183,9 @@ export function renderDevotionalUnavailableCard({ compact = false } = {}) {
                 ${
                     isOffline
                         ? '<span class="offline-subtle-tag">Offline</span>'
-                        : '<button type="button" class="button button-ghost button-small" data-devotional-retry>Retry</button>'
+                        : (isWaking
+                            ? '<span class="offline-subtle-tag">Starting…</span>'
+                            : '<button type="button" class="button button-ghost button-small" data-devotional-retry>Retry</button>')
                 }
             </div>
         `;
@@ -188,11 +193,15 @@ export function renderDevotionalUnavailableCard({ compact = false } = {}) {
 
     const title = isOffline
         ? "Today's devotional isn't saved offline yet"
-        : "Today's devotional is temporarily unreachable";
+        : (isWaking
+            ? "Waking up server…"
+            : "Today's devotional is temporarily unreachable");
 
     const description = isOffline
         ? "Connect to the internet to load today's devotional. Once opened, it will remain available offline on this device."
-        : "Sheep's couldn't reach the daily devotional right now. It will retry automatically once the service responds.";
+        : (isWaking
+            ? "Sheep's server is starting up after inactivity. Today's devotional will load automatically in a moment."
+            : "Sheep's couldn't reach the daily devotional right now. It will retry automatically once the service responds.");
 
     return `
         <div class="devotional-fallback-card">
@@ -205,7 +214,9 @@ export function renderDevotionalUnavailableCard({ compact = false } = {}) {
                 ${
                     isOffline
                         ? '<a class="button button-ghost" href="#/read/JHN/3">Open Bible Reader</a>'
-                        : '<button type="button" class="button button-primary" data-devotional-retry>Try again</button>'
+                        : (isWaking
+                            ? '<span class="offline-subtle-tag">Waking up…</span>'
+                            : '<button type="button" class="button button-primary" data-devotional-retry>Try again</button>')
                 }
             </div>
         </div>
@@ -572,7 +583,7 @@ export default async function renderDevotional(root, ctx, route) {
             return;
         }
 
-        if (info.status === "online" && (!payload || payload._cacheMeta?.fromCache)) {
+        if (info.status === "online" && !info.waking && (!payload || payload._cacheMeta?.fromCache)) {
             load({ force: true, silent: Boolean(payload) });
             return;
         }

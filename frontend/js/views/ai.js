@@ -361,6 +361,15 @@ export default async function renderAI(root, ctx, route) {
             return;
         }
 
+        if (connectivity.isWaking) {
+            composerStatus.hidden = false;
+            composerStatus.innerHTML = `
+                <span class="offline-inline-dot is-warm" aria-hidden="true"></span>
+                <span>Waking up server… You can compose your message now.</span>
+            `;
+            return;
+        }
+
         if (connectivity.isApiUnavailable) {
             composerStatus.hidden = false;
             const detail = connectivity.reason === "timeout"

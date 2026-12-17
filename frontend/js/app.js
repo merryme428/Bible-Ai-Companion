@@ -5,6 +5,7 @@ import {
     applyPreferences,
     flushPendingPreferences,
     getPreferences,
+    isNativeCapacitor,
     loadPreferences,
     savePreferences,
 } from "./api.js";
@@ -17,6 +18,7 @@ import {
     registerConnectivityProbe,
     reportApiFailure,
     setSessionReady,
+    setWaking,
     subscribeConnectivity,
 } from "./connectivity.js";
 import {
@@ -543,6 +545,18 @@ function updateConnectionStatus(info = getConnectivity()) {
         return;
     }
 
+    if (info.waking) {
+        dot.classList.add("is-limited", "is-checking");
+        pill.classList.add("is-limited");
+        text.textContent = "Waking up server…";
+        pill.setAttribute(
+            "title",
+            "Waking up Sheep's server… This can take up to a minute after inactivity.",
+        );
+        pill.setAttribute("aria-label", "Waking up Sheep's server.");
+        return;
+    }
+
     if (info.status === "api-unavailable") {
         dot.classList.add("is-limited");
         if (info.checking) {
@@ -1035,6 +1049,33 @@ async function establishSession({ force = false } = {}) {
     return true;
 }
 
+async function wakeAndEstablishSession() {
+    if (isDeviceOffline()) {
+        sessionReady = false;
+        setSessionReady(false);
+        return false;
+    }
+
+    // Show "Waking up server…" once the health check takes longer than a warm
+    // response (~1.5s), so an already-awake backend never flickers.
+    const wakeNoticeTimer = setTimeout(() => {
+        if (!isDeviceOffline()) {
+            setWaking(true);
+        }
+    }, 1_500);
+
+    try {
+        await api.wakeBackend({
+            onProgress: () => setWaking(true),
+        });
+    } finally {
+        clearTimeout(wakeNoticeTimer);
+        setWaking(false);
+    }
+
+    return establishSession({ force: true });
+}
+
 /* -------------------------------------------------------------------------
  * Boot
  * ---------------------------------------------------------------------- */
@@ -1046,6 +1087,9 @@ async function boot() {
         initConnectivityMonitor();
 
         registerConnectivityProbe(async () => {
+            if (isNativeCapacitor()) {
+                return wakeAndEstablishSession();
+            }
             await api.probeHealth();
             return establishSession({ force: true });
         });
@@ -1067,16 +1111,33 @@ async function boot() {
         initNativeShellIfAvailable();
 
         if (!isDeviceOffline()) {
-            // Establish guest session without blocking initial homepage render
-            // if the backend is slow or unreachable.
-            sessionInitPromise = establishSession()
-                .catch(() => {
-                    sessionReady = false;
-                    return false;
+            if (isNativeCapacitor()) {
+                // On Capacitor Android, wake the Render backend via lightweight
+                // GET /api/health inside connectivity's single-flight probe so
+                // cold starts succeed independently without overlapping requests.
+                sessionInitPromise = checkConnectivity({
+                    source: "native-boot",
+                    force: true,
                 })
-                .finally(() => {
-                    updateConnectionStatus();
-                });
+                    .then((info) => Boolean(info?.sessionReady))
+                    .catch(() => {
+                        sessionReady = false;
+                        return false;
+                    })
+                    .finally(() => {
+                        updateConnectionStatus();
+                    });
+            } else {
+                // Web: preserve existing startup session bootstrap unchanged.
+                sessionInitPromise = establishSession()
+                    .catch(() => {
+                        sessionReady = false;
+                        return false;
+                    })
+                    .finally(() => {
+                        updateConnectionStatus();
+                    });
+            }
 
             // For non-home routes on initial load, wait briefly for a fast
             // session response so online website deep-links hydrate immediately,

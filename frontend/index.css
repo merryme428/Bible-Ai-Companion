@@ -4935,8 +4935,15 @@ body.keyboard-open .composer-hint {
     .guest-status {
         gap: 6px;
         height: 34px;
+        max-width: 156px;
         padding: 0 9px;
         font-size: 0.74rem;
+        overflow: hidden;
+    }
+
+    #guest-status-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .view-head h1 {

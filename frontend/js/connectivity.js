@@ -20,6 +20,7 @@ const state = {
         : "none",
     sessionReady: false,
     checking: false,
+    waking: false,
     retryCount: 0,
     lastCheckedAt: 0,
     lastRecoveredAt: 0,
@@ -44,11 +45,13 @@ function snapshot(extra = {}) {
         reason: state.reason,
         sessionReady: state.sessionReady,
         checking: state.checking,
+        waking: state.waking,
         retryCount: state.retryCount,
         isOffline: state.status === "offline",
         isApiUnavailable: state.status === "api-unavailable",
         isSessionBlocked: state.status === "session-blocked",
         isOnline: state.status === "online",
+        isWaking: state.waking,
         canUseApi: state.status === "online" && state.sessionReady,
         ...extra,
     };
@@ -76,8 +79,8 @@ function clearRetryTimer() {
 function scheduleRetry() {
     clearRetryTimer();
 
-    // Never schedule network polls while the device itself is offline or hidden.
-    if (state.status !== "api-unavailable" || isNavigatorOffline() || isDocumentHidden()) {
+    // Never schedule network polls while the device itself is offline, hidden, or actively waking.
+    if (state.status !== "api-unavailable" || state.waking || isNavigatorOffline() || isDocumentHidden()) {
         return;
     }
 
@@ -125,6 +128,10 @@ export function setSessionReady(ready) {
 
     state.sessionReady = nextReady;
 
+    if (nextReady) {
+        state.waking = false;
+    }
+
     if (nextReady && state.status !== "online") {
         state.status = "online";
         state.reason = "none";
@@ -142,12 +149,26 @@ export function setSessionReady(ready) {
     emit({ recovered });
 }
 
+export function setWaking(waking) {
+    const nextWaking = Boolean(waking) && !isNavigatorOffline();
+    if (state.waking === nextWaking) {
+        return;
+    }
+
+    state.waking = nextWaking;
+    if (nextWaking) {
+        clearRetryTimer();
+    }
+    emit({ recovered: false });
+}
+
 export function setDeviceOffline() {
-    const changed = state.status !== "offline" || state.reason !== "device-offline";
+    const changed = state.status !== "offline" || state.reason !== "device-offline" || state.waking;
     clearRetryTimer();
     state.status = "offline";
     state.reason = "device-offline";
     state.checking = false;
+    state.waking = false;
     state.retryCount = 0;
 
     if (changed) {
@@ -156,10 +177,11 @@ export function setDeviceOffline() {
 }
 
 export function reportApiSuccess() {
-    const wasUnavailable = state.status !== "online";
+    const wasUnavailable = state.status !== "online" || state.waking;
     clearRetryTimer();
     state.status = "online";
     state.reason = "none";
+    state.waking = false;
     state.retryCount = 0;
     state.lastCheckedAt = Date.now();
 
@@ -372,6 +394,7 @@ export function _resetConnectivityForTests({ online = true, sessionReady = false
     state.reason = online ? "none" : "device-offline";
     state.sessionReady = Boolean(sessionReady);
     state.checking = false;
+    state.waking = false;
     state.retryCount = 0;
     state.lastCheckedAt = 0;
     state.lastRecoveredAt = 0;

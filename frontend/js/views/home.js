@@ -444,7 +444,7 @@ export default async function renderHome(root, ctx) {
             return;
         }
 
-        if (info.status === "online") {
+        if (info.status === "online" && !info.waking) {
             // Automatically retry devotional when connectivity returns.
             if (!devotionalPayload || devotionalPayload._cacheMeta?.fromCache) {
                 retryDevotionalLoad({ silent: Boolean(devotionalPayload) });

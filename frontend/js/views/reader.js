@@ -1416,7 +1416,7 @@ export default async function renderReader(root, ctx, route) {
             }
         }
 
-        if (info.status === "online" && translationsData.translations.length <= 1) {
+        if (info.status === "online" && !info.waking && translationsData.translations.length <= 1) {
             getTranslations({ force: true })
                 .then((fresh) => {
                     if (!ctx.isCurrent() || !fresh?.translations?.length) {
