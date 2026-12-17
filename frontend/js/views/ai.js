@@ -454,7 +454,7 @@ export default async function renderAI(root, ctx, route) {
                 <div class="chat-empty-logo" aria-hidden="true">
                     <img src="/images/logo.webp" alt="" width="44" height="44">
                 </div>
-                <span class="eyebrow">SHEEP'S AI STUDY</span>
+                <span class="eyebrow">SHEEP'S</span>
                 <h2>Ask anything about Scripture.</h2>
                 <p>
                     Sheep's is here to help you understand passages, explore themes,
