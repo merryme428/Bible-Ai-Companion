@@ -159,16 +159,24 @@ export function renderDevotionalCacheNote(cacheMeta, devotional, { compact = fal
     `;
 }
 
+export function isBackendInitializing(connectivity = getConnectivity()) {
+    return !connectivity.isOffline && (
+        Boolean(connectivity.waking)
+        || Boolean(connectivity.checking)
+        || (connectivity.status === "online" && !connectivity.sessionReady)
+    );
+}
+
 export function renderDevotionalUnavailableCard({ compact = false } = {}) {
     const connectivity = getConnectivity();
     const isOffline = connectivity.isOffline;
-    const isWaking = Boolean(connectivity.waking);
+    const isConnecting = isBackendInitializing(connectivity);
 
     if (compact) {
         const message = isOffline
             ? "Available once you're back online. Previously opened devotionals stay saved here."
-            : (isWaking
-                ? "Waking up server… Today's devotional will appear automatically once ready."
+            : (isConnecting
+                ? "Connecting... Today's devotional will appear automatically once ready."
                 : "Today's devotional is temporarily unreachable and will refresh automatically.");
 
         return `
@@ -183,8 +191,8 @@ export function renderDevotionalUnavailableCard({ compact = false } = {}) {
                 ${
                     isOffline
                         ? '<span class="offline-subtle-tag">Offline</span>'
-                        : (isWaking
-                            ? '<span class="offline-subtle-tag">Starting…</span>'
+                        : (isConnecting
+                            ? '<span class="offline-subtle-tag">Connecting...</span>'
                             : '<button type="button" class="button button-ghost button-small" data-devotional-retry>Retry</button>')
                 }
             </div>
@@ -193,14 +201,14 @@ export function renderDevotionalUnavailableCard({ compact = false } = {}) {
 
     const title = isOffline
         ? "Today's devotional isn't saved offline yet"
-        : (isWaking
-            ? "Waking up server…"
+        : (isConnecting
+            ? "Connecting..."
             : "Today's devotional is temporarily unreachable");
 
     const description = isOffline
         ? "Connect to the internet to load today's devotional. Once opened, it will remain available offline on this device."
-        : (isWaking
-            ? "Sheep's server is starting up after inactivity. Today's devotional will load automatically in a moment."
+        : (isConnecting
+            ? "Connecting to Sheep's server. Today's devotional will load automatically in a moment."
             : "Sheep's couldn't reach the daily devotional right now. It will retry automatically once the service responds.");
 
     return `
@@ -214,8 +222,8 @@ export function renderDevotionalUnavailableCard({ compact = false } = {}) {
                 ${
                     isOffline
                         ? '<a class="button button-ghost" href="#/read/JHN/3">Open Bible Reader</a>'
-                        : (isWaking
-                            ? '<span class="offline-subtle-tag">Waking up…</span>'
+                        : (isConnecting
+                            ? '<span class="offline-subtle-tag">Connecting...</span>'
                             : '<button type="button" class="button button-primary" data-devotional-retry>Try again</button>')
                 }
             </div>
@@ -451,12 +459,15 @@ function renderFullDevotionalContent(container, payload, activePeriod, ctx) {
 
 export default async function renderDevotional(root, ctx, route) {
     const requestedPeriod = route?.query?.get("period")?.toLowerCase() || null;
+    const initialLoadingText = isBackendInitializing()
+        ? "Connecting..."
+        : "Loading today's devotional…";
 
     root.innerHTML = `
         <div class="devotional-page" id="devotional-page">
             <div class="view-loading" role="status" aria-live="polite">
                 <span class="spinner" aria-hidden="true"></span>
-                <span>Loading today's devotional…</span>
+                <span>${escapeHtml(initialLoadingText)}</span>
             </div>
         </div>
     `;
@@ -465,6 +476,11 @@ export default async function renderDevotional(root, ctx, route) {
     let payload = null;
     let activePeriod = requestedPeriod || "am";
     let loading = false;
+    let pendingReload = false;
+    let sawUnavailableOrWaking = (() => {
+        const current = getConnectivity();
+        return Boolean(current.waking || current.status !== "online");
+    })();
 
     function renderUnavailableState() {
         ctx.parkTextSizeControl?.();
@@ -518,6 +534,12 @@ export default async function renderDevotional(root, ctx, route) {
                 return;
             }
 
+            if (pendingReload) {
+                pendingReload = false;
+                load({ force: true, silent: Boolean(payload) });
+                return;
+            }
+
             if (!payload) {
                 renderUnavailableState();
             }
@@ -529,6 +551,13 @@ export default async function renderDevotional(root, ctx, route) {
         if (!ctx.isCurrent()) {
             return;
         }
+
+        if (pendingReload && payload?._cacheMeta?.fromCache) {
+            pendingReload = false;
+            load({ force: true, silent: true });
+            return;
+        }
+        pendingReload = false;
 
         activePeriod = pickInitialPeriod(payload.devotional, requestedPeriod);
         renderFullDevotionalContent(container, payload, activePeriod, ctx);
@@ -583,8 +612,19 @@ export default async function renderDevotional(root, ctx, route) {
             return;
         }
 
+        if (info.waking || info.status !== "online") {
+            sawUnavailableOrWaking = true;
+        }
+
         if (info.status === "online" && !info.waking && (!payload || payload._cacheMeta?.fromCache)) {
-            load({ force: true, silent: Boolean(payload) });
+            if (loading) {
+                if (sawUnavailableOrWaking) {
+                    pendingReload = true;
+                }
+            } else {
+                sawUnavailableOrWaking = false;
+                load({ force: true, silent: Boolean(payload) });
+            }
             return;
         }
 

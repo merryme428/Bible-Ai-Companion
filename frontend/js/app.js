@@ -548,12 +548,12 @@ function updateConnectionStatus(info = getConnectivity()) {
     if (info.waking) {
         dot.classList.add("is-limited", "is-checking");
         pill.classList.add("is-limited");
-        text.textContent = "Waking up server…";
+        text.textContent = "Connecting...";
         pill.setAttribute(
             "title",
-            "Waking up Sheep's server… This can take up to a minute after inactivity.",
+            "Connecting to Sheep's server...",
         );
-        pill.setAttribute("aria-label", "Waking up Sheep's server.");
+        pill.setAttribute("aria-label", "Connecting to Sheep's.");
         return;
     }
 
@@ -563,7 +563,7 @@ function updateConnectionStatus(info = getConnectivity()) {
             dot.classList.add("is-checking");
         }
         pill.classList.add("is-limited", "is-interactive");
-        text.textContent = info.checking ? "Connecting…" : "Reconnecting";
+        text.textContent = info.checking ? "Connecting..." : "Reconnecting";
 
         let reasonText = "Sheep's server is temporarily unreachable. Tap to retry.";
         if (info.reason === "timeout") {
@@ -591,13 +591,13 @@ function updateConnectionStatus(info = getConnectivity()) {
         return;
     }
 
-    if (info.status === "online" && !info.sessionReady) {
+    if (!info.sessionReady) {
         dot.classList.add("is-limited", "is-checking");
         pill.classList.add("is-limited");
-        text.textContent = "Connecting…";
+        text.textContent = "Connecting...";
         pill.setAttribute(
             "title",
-            "Restoring your guest session with Sheep's…",
+            "Connecting to Sheep's server...",
         );
         pill.setAttribute("aria-label", "Connecting to Sheep's.");
         return;
@@ -608,7 +608,7 @@ function updateConnectionStatus(info = getConnectivity()) {
         "title",
         "Your library is saved to an anonymous session on this device.",
     );
-    pill.setAttribute("aria-label", "Connected as guest.");
+    pill.setAttribute("aria-label", "Guest session active.");
 }
 
 async function setTheme(theme) {
@@ -1056,8 +1056,8 @@ async function wakeAndEstablishSession() {
         return false;
     }
 
-    // Show "Waking up server…" once the health check takes longer than a warm
-    // response (~1.5s), so an already-awake backend never flickers.
+    // Mark waking once the health check takes longer than a warm response (~1.5s),
+    // keeping cold-start retries active without flickering an already-awake backend.
     const wakeNoticeTimer = setTimeout(() => {
         if (!isDeviceOffline()) {
             setWaking(true);
@@ -1086,13 +1086,7 @@ async function boot() {
     try {
         initConnectivityMonitor();
 
-        registerConnectivityProbe(async () => {
-            if (isNativeCapacitor()) {
-                return wakeAndEstablishSession();
-            }
-            await api.probeHealth();
-            return establishSession({ force: true });
-        });
+        registerConnectivityProbe(async () => wakeAndEstablishSession());
 
         subscribeConnectivity((info) => {
             sessionReady = Boolean(info.sessionReady && info.status === "online");
@@ -1111,33 +1105,21 @@ async function boot() {
         initNativeShellIfAvailable();
 
         if (!isDeviceOffline()) {
-            if (isNativeCapacitor()) {
-                // On Capacitor Android, wake the Render backend via lightweight
-                // GET /api/health inside connectivity's single-flight probe so
-                // cold starts succeed independently without overlapping requests.
-                sessionInitPromise = checkConnectivity({
-                    source: "native-boot",
-                    force: true,
+            // Wake the backend via lightweight GET /api/health inside
+            // connectivity's single-flight probe before establishing the guest
+            // session so cold starts succeed cleanly without duplicate checks.
+            sessionInitPromise = checkConnectivity({
+                source: isNativeCapacitor() ? "native-boot" : "boot",
+                force: true,
+            })
+                .then((info) => Boolean(info?.sessionReady))
+                .catch(() => {
+                    sessionReady = false;
+                    return false;
                 })
-                    .then((info) => Boolean(info?.sessionReady))
-                    .catch(() => {
-                        sessionReady = false;
-                        return false;
-                    })
-                    .finally(() => {
-                        updateConnectionStatus();
-                    });
-            } else {
-                // Web: preserve existing startup session bootstrap unchanged.
-                sessionInitPromise = establishSession()
-                    .catch(() => {
-                        sessionReady = false;
-                        return false;
-                    })
-                    .finally(() => {
-                        updateConnectionStatus();
-                    });
-            }
+                .finally(() => {
+                    updateConnectionStatus();
+                });
 
             // For non-home routes on initial load, wait briefly for a fast
             // session response so online website deep-links hydrate immediately,

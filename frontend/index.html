@@ -164,13 +164,14 @@
                 <div class="topbar-actions">
                     <button
                         type="button"
-                        class="guest-status"
+                        class="guest-status is-limited"
                         id="connection-status"
-                        title="Your library is saved to an anonymous session in this browser."
+                        title="Connecting to Sheep's server..."
+                        aria-label="Connecting to Sheep's."
                         aria-live="polite"
                     >
-                        <span class="status-dot" id="status-dot" aria-hidden="true"></span>
-                        <span id="guest-status-text">Guest</span>
+                        <span class="status-dot is-limited is-checking" id="status-dot" aria-hidden="true"></span>
+                        <span id="guest-status-text">Connecting...</span>
                     </button>
 
                     <button

@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { canUseApi, isDeviceOffline, subscribeConnectivity } from "../connectivity.js";
+import { canUseApi, getConnectivity, isDeviceOffline, subscribeConnectivity } from "../connectivity.js";
 import {
     chapterVerses,
     clearDevotionalCache,
@@ -19,6 +19,7 @@ import { escapeHtml, formatRelative } from "../ui.js";
 import {
     formatDevotionalDate,
     getPeriodEntry,
+    isBackendInitializing,
     pickInitialPeriod,
     renderCompactAttribution,
     renderDevotionalCacheNote,
@@ -27,6 +28,9 @@ import {
 } from "./devotional.js";
 
 export default async function renderHome(root, ctx) {
+    const devotionalLoadingText = isBackendInitializing()
+        ? "Connecting..."
+        : "Loading today's devotional…";
     root.innerHTML = `
         <section class="welcome-banner">
             <div class="welcome-content">
@@ -76,7 +80,7 @@ export default async function renderHome(root, ctx) {
         <section class="devotional-section" id="home-devotional" aria-label="Daily Devotional">
             <div class="devotional-home-card devotional-home-loading" role="status" aria-live="polite">
                 <span class="spinner" aria-hidden="true"></span>
-                <span>Loading today's devotional…</span>
+                <span>${escapeHtml(devotionalLoadingText)}</span>
             </div>
         </section>
 
@@ -170,6 +174,11 @@ export default async function renderHome(root, ctx) {
     let devotionalPayload = null;
     let activeDevotionalPeriod = "am";
     let devotionalRetrying = false;
+    let initialDevotionalPending = true;
+    let sawUnavailableOrWaking = (() => {
+        const current = getConnectivity();
+        return Boolean(current.waking || current.status !== "online");
+    })();
     let booksById = {};
     let translationsById = {};
 
@@ -444,9 +453,17 @@ export default async function renderHome(root, ctx) {
             return;
         }
 
+        if (info.waking || info.status !== "online") {
+            sawUnavailableOrWaking = true;
+        }
+
         if (info.status === "online" && !info.waking) {
             // Automatically retry devotional when connectivity returns.
-            if (!devotionalPayload || devotionalPayload._cacheMeta?.fromCache) {
+            if (
+                (!devotionalPayload || devotionalPayload._cacheMeta?.fromCache)
+                && (!initialDevotionalPending || sawUnavailableOrWaking)
+            ) {
+                sawUnavailableOrWaking = false;
                 retryDevotionalLoad({ silent: Boolean(devotionalPayload) });
             }
 
@@ -499,10 +516,13 @@ export default async function renderHome(root, ctx) {
         translationsById = translationsResult.value.byId || {};
     }
 
+    initialDevotionalPending = false;
     if (devotionalResult.status === "fulfilled" && devotionalResult.value?.devotional) {
-        devotionalPayload = devotionalResult.value;
-        activeDevotionalPeriod = pickInitialPeriod(devotionalPayload.devotional);
-    } else {
+        if (!devotionalPayload || devotionalPayload._cacheMeta?.fromCache) {
+            devotionalPayload = devotionalResult.value;
+            activeDevotionalPeriod = pickInitialPeriod(devotionalPayload.devotional);
+        }
+    } else if (!devotionalPayload) {
         devotionalPayload = null;
     }
     renderHomeDevotionalCard();

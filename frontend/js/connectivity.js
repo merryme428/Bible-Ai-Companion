@@ -79,8 +79,14 @@ function clearRetryTimer() {
 function scheduleRetry() {
     clearRetryTimer();
 
-    // Never schedule network polls while the device itself is offline, hidden, or actively waking.
-    if (state.status !== "api-unavailable" || state.waking || isNavigatorOffline() || isDocumentHidden()) {
+    // Never schedule network polls while the device itself is offline, hidden, checking, or actively waking.
+    if (
+        state.status !== "api-unavailable"
+        || state.checking
+        || state.waking
+        || isNavigatorOffline()
+        || isDocumentHidden()
+    ) {
         return;
     }
 
